@@ -561,3 +561,23 @@ def test_what_if_is_not_doubled():
     assert server.strip_what_if("What if the sparks moved?") == "the sparks moved?"
     assert server.strip_what_if("what if, bombs exploded") == "bombs exploded"
     assert server.strip_what_if("whatever happens") == "whatever happens"
+
+
+def test_version_screenshots(monkeypatch):
+    plain = TestClient(server.app, base_url="http://platform.test")
+    assert plain.get("/api/worker/thumbs/missing").status_code == 401
+    missing = plain.get("/api/worker/thumbs/missing?limit=50", headers=W).json()
+    assert V0 in [m["id"] for m in missing] and all(len(m["sha"]) >= 7 and m["repo"] for m in missing)
+    size = (640).to_bytes(4, "big") + (360).to_bytes(4, "big")
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + size + b"\x00" * 40
+    assert plain.post(f"/api/worker/versions/{V0}/thumb", content=png).status_code == 401
+    assert plain.post(f"/api/worker/versions/{V0}/thumb", headers=W, content=b"<svg onload=alert(1)>").status_code == 400
+    assert plain.post(f"/api/worker/versions/{V0}/thumb", headers=W, content=png).json() == {"ok": True, "size": [640, 360]}
+    r = plain.get(f"/thumbs/{V0}.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content == png
+    assert plain.get("/thumbs/..%2Fevolvia.db.png").status_code == 404
+    assert V0 not in [m["id"] for m in plain.get("/api/worker/thumbs/missing?limit=50", headers=W).json()]
+    plain.post(f"/api/worker/versions/{V1}/thumb-failed", headers=W)        # a version that can't be rendered isn't retried
+    assert V1 not in [m["id"] for m in plain.get("/api/worker/thumbs/missing?limit=50", headers=W).json()]
+    boss = client_as("boss", monkeypatch)
+    assert f'src="/thumbs/{V0}.png"' in boss.get(f"/g/{GAME}").text

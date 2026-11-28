@@ -417,6 +417,57 @@ def create_game(job: dict) -> dict:
 
 # ---------- platform loop ----------
 
+# ---------- screenshots of versions (for the tree and the branch lists) ----------
+
+SHOT_IMAGE = os.environ.get("EVOLVIA_SHOT_IMAGE", "mcr.microsoft.com/playwright/python:v1.49.1-noble")
+SHOTS_PER_POLL = 2
+
+
+def render_thumb(repo: str, sha: str) -> bytes:
+    """Screenshot of a version: its files from git, opened in headless Chromium inside docker --network none."""
+    mirror = WORK / "repos" / repo.replace("/", "__")
+    if not mirror.exists():
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        run(["git", "clone", "--quiet", f"https://github.com/{repo}.git", str(mirror)])
+    if run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=mirror, check=False).returncode != 0:
+        run(["git", "fetch", "--quiet", "origin", "+refs/heads/*:refs/remotes/origin/*"], cwd=mirror)
+    work = WORK / "shots" / sha[:12]
+    shutil.rmtree(work, ignore_errors=True)
+    (work / "game").mkdir(parents=True)
+    (work / "out").mkdir()
+    archive = subprocess.run(["git", "archive", sha], cwd=mirror, capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(work / "game")], input=archive, check=True)
+    cmd = ["docker", "run", "--rm", "--network", "none", "--cpus", "2", "--memory", "1g", "--pids-limit", "512",
+           "--security-opt", "no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
+           "-v", f"{work / 'game'}:/game:ro", "-v", f"{work / 'out'}:/out", "-v", f"{Path(__file__).parent / 'shot.py'}:/shot.py:ro",
+           SHOT_IMAGE, "python", "/shot.py"]
+    try:
+        p = run(cmd, check=False, timeout=120)
+        png = (work / "out" / "thumb.png").read_bytes() if (work / "out" / "thumb.png").exists() else b""
+        if p.returncode != 0 or not png:
+            raise RuntimeError(f"screenshot failed: {(p.stderr or p.stdout)[-300:]}")
+        return png
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def make_thumbs(limit: int = SHOTS_PER_POLL) -> None:
+    """Render screenshots for versions that have none yet (new ones first)."""
+    for v in api("GET", f"/api/worker/thumbs/missing?limit={limit}"):
+        try:
+            png = render_thumb(v["repo"], v["sha"])
+            r = httpx.post(f"{PLATFORM}/api/worker/versions/{v['id']}/thumb", content=png, timeout=60,
+                           headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "image/png"})
+            r.raise_for_status()
+            log(f"screenshot of {v['id']}: {len(png) // 1024} KB")
+        except Exception as e:  # noqa: BLE001 — a missing picture never stops the worker
+            log(f"screenshot of {v['id']} failed: {e}")
+            try:
+                api("POST", f"/api/worker/versions/{v['id']}/thumb-failed")
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def api(method: str, path: str, **kw):
     r = httpx.request(method, PLATFORM + path, headers={"Authorization": f"Bearer {TOKEN}"}, timeout=120, **kw)
     r.raise_for_status()
@@ -446,6 +497,11 @@ def run_loop(once: bool) -> None:
             time.sleep(300)
             continue
         job = api("POST", "/api/worker/next")["job"]
+        if not job:  # nothing to build: use the time for screenshots
+            try:
+                make_thumbs()
+            except Exception as e:  # noqa: BLE001
+                log(f"screenshots failed: {e}")
         if job:
             kind = job.get("kind", "suggestion")
             label = {"suggestion": f"#{job.get('suggestion')}", "prototype": f"prototype {job.get('idea')}",
@@ -480,6 +536,8 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--once", action="store_true")
+    th = sub.add_parser("thumbs", help="render screenshots for versions that have none")
+    th.add_argument("--limit", type=int, default=20)
     n = sub.add_parser("notify", help="post new platform events to Slack #evolvia")
     n.add_argument("--dry-run", action="store_true")
     n.add_argument("--history-from", type=int, help="one-off backfill from this event id (skips failed builds)")
@@ -491,6 +549,9 @@ def main() -> None:
     t.add_argument("--author", default="pbrudny")
     t.add_argument("--push", action="store_true")
     args = p.parse_args()
+    if args.cmd == "thumbs":
+        make_thumbs(args.limit)
+        return
     if args.cmd == "notify":
         from .notify import notify
         notify(dry_run=args.dry_run, history_from=args.history_from)

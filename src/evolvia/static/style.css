@@ -145,3 +145,14 @@ table.xp td.neg { color: #ef476f; }
 .lead { font-size: 1.05rem; color: #c9d4e3; max-width: 52rem; }
 .howto { margin: 0.4rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; max-width: 52rem; }
 .vlabel { font-family: var(--display); }
+
+/* version screenshots */
+.thumb { display: block; width: 100%; max-width: 320px; aspect-ratio: 16 / 9; height: auto; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #0b111c; }
+.thumb-link { display: block; margin: 0.5rem 0; width: fit-content; }
+.thumb-link:hover .thumb, .card:hover .thumb { border-color: var(--accent); }
+.thumb.small { max-width: 160px; margin-bottom: 0.3rem; }
+.thumb.tiny { width: 96px; flex: none; }
+.branches li::before { content: none; }
+.branches { gap: 0.8rem; }
+.pick-list label { align-items: center; }
+.card .thumb { max-width: none; }

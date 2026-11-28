@@ -201,11 +201,10 @@ def health():
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     with db.connect() as conn:
-        games = conn.execute(
+        games = [{**dict(g), "thumb": has_thumb(g["main_version"] or "")} for g in conn.execute(
             "SELECT g.*, (SELECT COUNT(*) FROM versions v WHERE v.game = g.slug) AS versions, "
             "(SELECT COUNT(*) FROM suggestions s WHERE s.game = g.slug AND s.status = 'open') AS open_suggestions "
-            "FROM games g WHERE g.kind = 'game' ORDER BY g.created_at"
-        ).fetchall()
+            "FROM games g WHERE g.kind = 'game' ORDER BY g.created_at")]
         rounds.advance(conn)
         current = rounds.active(conn)
     return page(request, "home.html", games=games, current=current)
@@ -259,9 +258,9 @@ def game_version(request: Request, slug: str, vid: str):
             seen.add(cur)
             path.insert(0, {"id": cur, "label": label[cur]})
             cur = by_id[cur]["parent"]
-        children = [{"id": x["id"], "label": label[x["id"]], "credited_login": x["credited_login"]}
-                    for x in versions if x["parent"] == vid]
-        others = [{"id": x["id"], "label": label[x["id"]]} for x in versions if x["id"] != vid]
+        children = [{"id": x["id"], "label": label[x["id"]], "credited_login": x["credited_login"],
+                     "thumb": has_thumb(x["id"])} for x in versions if x["parent"] == vid]
+        others = [{"id": x["id"], "label": label[x["id"]], "thumb": has_thumb(x["id"])} for x in versions if x["id"] != vid]
         mine_here = lambda x: x["base_version"] == vid or vid in merge_list(x)  # noqa: E731
         can = eligible(conn, login, vid)
         left = suggestions_left(conn, login) if login else 0
@@ -282,6 +281,65 @@ def game_version(request: Request, slug: str, vid: str):
     )
 
 
+# ---------- screenshots of versions (made by the worker in its sandbox) ----------
+
+THUMBS = db.DATA_DIR / "thumbs"
+VID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def has_thumb(vid: str) -> bool:
+    return (THUMBS / f"{vid}.png").exists()
+
+
+@app.get("/thumbs/{name}")
+def thumb(name: str):
+    vid = name.removesuffix(".png")
+    if not name.endswith(".png") or not VID_RE.match(vid) or not has_thumb(vid):
+        raise HTTPException(404)
+    return FileResponse(THUMBS / f"{vid}.png", media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/worker/thumbs/missing")
+def thumbs_missing(request: Request, limit: int = 2):
+    need_worker(request)
+    with db.connect() as conn:
+        rows = conn.execute("SELECT v.id, v.sha, g.repo FROM versions v JOIN games g ON g.slug = v.game "
+                            "ORDER BY v.created_at DESC, v.id").fetchall()
+    out = [dict(r) for r in rows if not has_thumb(r["id"]) and not (THUMBS / f"{r['id']}.failed").exists()]
+    return out[:max(1, min(limit, 50))]
+
+
+@app.post("/api/worker/versions/{vid}/thumb")
+async def thumb_upload(request: Request, vid: str):
+    need_worker(request)
+    data = await request.body()
+    if not VID_RE.match(vid) or not data.startswith(PNG_MAGIC) or len(data) > 2_000_000:
+        raise HTTPException(400, "send a PNG under 2 MB")
+    width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if not (32 <= width <= 4000 and 32 <= height <= 4000):
+        raise HTTPException(400, "odd image size")
+    with db.connect() as conn:
+        version_row(conn, vid)
+    THUMBS.mkdir(parents=True, exist_ok=True)
+    tmp = THUMBS / f"{vid}.tmp"
+    tmp.write_bytes(data)
+    tmp.replace(THUMBS / f"{vid}.png")
+    (THUMBS / f"{vid}.failed").unlink(missing_ok=True)
+    return {"ok": True, "size": [width, height]}
+
+
+@app.post("/api/worker/versions/{vid}/thumb-failed")
+def thumb_failed(request: Request, vid: str):
+    need_worker(request)
+    if not VID_RE.match(vid):
+        raise HTTPException(400)
+    THUMBS.mkdir(parents=True, exist_ok=True)
+    (THUMBS / f"{vid}.failed").touch()
+    return {"ok": True}
+
+
 def short_label(changelog: str | None, parent: str | None, vid: str) -> str:
     """A few words that name a version for players: the start of its changelog."""
     text = (changelog or "").strip()
@@ -299,7 +357,8 @@ def version_tree(conn, slug: str, main: str | None) -> list[dict]:
         "(SELECT COUNT(DISTINCT login) FROM sessions WHERE version = v.id) AS players, "
         "(SELECT COUNT(DISTINCT login) FROM milestones WHERE version = v.id) AS finishers "
         "FROM versions v WHERE v.game = ? ORDER BY v.created_at, v.id", (slug,)).fetchall()
-    nodes = {r["id"]: {**dict(r), "children": [], "on_main_line": False, "label": short_label(r["changelog"], r["parent"], r["id"]),
+    nodes = {r["id"]: {**dict(r), "children": [], "on_main_line": False, "thumb": has_thumb(r["id"]),
+                       "label": short_label(r["changelog"], r["parent"], r["id"]),
                        "merged_from": json.loads(r["merged_from"]) if r["merged_from"] else []} for r in rows}
     roots = []
     for n in nodes.values():

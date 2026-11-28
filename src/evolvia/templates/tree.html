@@ -11,6 +11,7 @@
       <code class="muted">{{ n.id }}</code>
       <span class="muted">{{ n.created_at[:10] }}</span>
     </div>
+    {% if n.thumb %}<a class="thumb-link" href="/g/{{ game.slug }}/v/{{ n.id }}"><img class="thumb" src="/thumbs/{{ n.id }}.png" alt="Screenshot of {{ n.label }}" loading="lazy" width="320" height="180"></a>{% endif %}
     <p>{{ n.changelog or ('The first version.' if not n.parent else 'No description.') }}</p>
     {% if n.merged_from %}<p class="muted merged">Merged from {% for m in n.merged_from %}<a href="/g/{{ game.slug }}/v/{{ m }}"><code>{{ m }}</code></a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
     <div class="vfoot">
