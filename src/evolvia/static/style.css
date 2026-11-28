@@ -135,7 +135,7 @@ table.xp td.neg { color: #ef476f; }
 .grow-merge { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .action-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; display: grid; gap: 0.4rem; align-content: start; }
 .action-card h2 { margin: 0; }
-.pick-list { border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem 0.7rem; margin: 0.3rem 0 0.6rem; max-height: 14rem; overflow: auto; display: grid; gap: 0.3rem; }
+.pick-list { border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem 0.7rem; margin: 0.3rem 0 0.6rem; max-height: 30rem; overflow: auto; display: grid; gap: 0.3rem; }
 .pick-list legend { color: var(--muted); font-size: 0.85rem; padding: 0 0.3rem; }
 .pick-list label { display: flex; gap: 0.45rem; align-items: baseline; color: var(--fg); font-size: 0.92rem; margin: 0; }
 .pick-list input { width: auto; }
@@ -151,8 +151,10 @@ table.xp td.neg { color: #ef476f; }
 .thumb-link { display: block; margin: 0.5rem 0; width: fit-content; }
 .thumb-link:hover .thumb, .card:hover .thumb { border-color: var(--accent); }
 .thumb.small { max-width: 160px; margin-bottom: 0.3rem; }
-.thumb.tiny { width: 96px; flex: none; }
+.thumb.tiny { width: 160px; max-width: 40%; flex: none; }
 .branches li::before { content: none; }
 .branches { gap: 0.8rem; }
 .pick-list label { align-items: center; }
 .card .thumb { max-width: none; }
+.pick-list label { padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
+.pick-list label:last-child { border-bottom: 0; }

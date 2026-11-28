@@ -135,7 +135,7 @@
         <fieldset class="pick-list">
           <legend>Merge with (pick 1 to 3)</legend>
           {% for o in others %}
-          <label><input type="checkbox" name="versions" value="{{ o.id }}">{% if o.thumb %}<img class="thumb tiny" src="/thumbs/{{ o.id }}.png" alt="" loading="lazy" width="96" height="54">{% endif %} <span>{{ o.label }} <code>{{ o.id }}</code></span>{% if o.id == game.main_version %} <span class="pill">main</span>{% endif %}</label>
+          <label><input type="checkbox" name="versions" value="{{ o.id }}">{% if o.thumb %}<img class="thumb tiny" src="/thumbs/{{ o.id }}.png" alt="" loading="lazy" width="160" height="90">{% endif %} <span>{{ o.label }} <code>{{ o.id }}</code></span>{% if o.id == game.main_version %} <span class="pill">main</span>{% endif %}</label>
           {% endfor %}
         </fieldset>
         {% if eligible or is_admin %}
