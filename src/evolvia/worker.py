@@ -20,8 +20,8 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
