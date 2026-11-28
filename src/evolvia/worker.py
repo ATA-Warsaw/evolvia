@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import time
 from datetime import datetime
@@ -440,9 +441,9 @@ def render_thumb(repo: str, sha: str) -> bytes:
         run(["git", "clone", "--quiet", f"https://github.com/{repo}.git", str(mirror)])
     if run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=mirror, check=False).returncode != 0:
         run(["git", "fetch", "--quiet", "origin", "+refs/heads/*:refs/remotes/origin/*"], cwd=mirror)
-    work = WORK / "shots" / sha[:12]
-    shutil.rmtree(work, ignore_errors=True)
-    (work / "game").mkdir(parents=True)
+    (WORK / "shots").mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f"{sha[:12]}-", dir=WORK / "shots"))  # own folder: the timer may run at the same time
+    (work / "game").mkdir()
     (work / "out").mkdir()
     archive = subprocess.run(["git", "archive", sha], cwd=mirror, capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(work / "game")], input=archive, check=True)
