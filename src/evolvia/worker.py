@@ -419,8 +419,17 @@ def create_game(job: dict) -> dict:
 
 # ---------- screenshots of versions (for the tree and the branch lists) ----------
 
-SHOT_IMAGE = os.environ.get("EVOLVIA_SHOT_IMAGE", "mcr.microsoft.com/playwright/python:v1.49.1-noble")
+SHOT_IMAGE = os.environ.get("EVOLVIA_SHOT_IMAGE", "evolvia-shot:1")
 SHOTS_PER_POLL = 2
+
+
+def shot_image() -> str:
+    """The screenshot image; built from shot.Dockerfile the first time (the only step that needs the network)."""
+    if run(["docker", "image", "inspect", SHOT_IMAGE], check=False, timeout=30).returncode != 0:
+        log(f"building {SHOT_IMAGE} (first time only)")
+        here = Path(__file__).parent
+        run(["docker", "build", "-q", "-t", SHOT_IMAGE, "-f", str(here / "shot.Dockerfile"), str(here)], timeout=900)
+    return SHOT_IMAGE
 
 
 def render_thumb(repo: str, sha: str) -> bytes:
@@ -440,7 +449,7 @@ def render_thumb(repo: str, sha: str) -> bytes:
     cmd = ["docker", "run", "--rm", "--network", "none", "--cpus", "2", "--memory", "1g", "--pids-limit", "512",
            "--security-opt", "no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
            "-v", f"{work / 'game'}:/game:ro", "-v", f"{work / 'out'}:/out", "-v", f"{Path(__file__).parent / 'shot.py'}:/shot.py:ro",
-           SHOT_IMAGE, "python", "/shot.py"]
+           shot_image(), "python", "/shot.py"]
     try:
         p = run(cmd, check=False, timeout=120)
         png = (work / "out" / "thumb.png").read_bytes() if (work / "out" / "thumb.png").exists() else b""
