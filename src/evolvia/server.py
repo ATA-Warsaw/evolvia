@@ -7,6 +7,7 @@ One app, two addresses:
 """
 
 import csv
+import hashlib
 import hmac
 import io
 import json
@@ -49,6 +50,9 @@ db.init()
 HERE = Path(__file__).parent
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 templates = Jinja2Templates(directory=HERE / "templates")
+# Cache-busting for /static: the hash of the files changes with every deploy that touches them.
+ASSET_VERSION = hashlib.sha256(b"".join(f.read_bytes() for f in sorted((HERE / "static").glob("*")))).hexdigest()[:10]
+templates.env.globals["asset_version"] = ASSET_VERSION
 
 
 # ---------- the play address: static game files only ----------

@@ -174,4 +174,4 @@
 </section>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/game.js"></script><script src="/static/builds.js"></script>{% endblock %}
+{% block scripts %}<script src="/static/game.js?v={{ asset_version }}"></script><script src="/static/builds.js?v={{ asset_version }}"></script>{% endblock %}

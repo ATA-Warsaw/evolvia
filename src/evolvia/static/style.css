@@ -38,7 +38,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
 @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
-.stage iframe { width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 12px; background: #0b111c; display: block; }
+.stage iframe { width: 100%; aspect-ratio: 4 / 3; max-height: 82vh; border: 1px solid var(--line); border-radius: 12px; background: #0b111c; display: block; }
 .stage p { margin-top: 0.6rem; }
 .changelog { background: var(--panel); border-left: 3px solid var(--warm); padding: 0.6rem 0.8rem; border-radius: 6px; }
 aside { display: grid; gap: 1.2rem; }
