@@ -5,13 +5,6 @@
   <p>Play a game. Reach a milestone. Then tell us <strong>what if…?</strong> Players vote, AI builds the best idea, and a few minutes later there is a new version to play. Every version stays playable, so the game grows like a tree.</p>
 </section>
 
-{% if current %}
-<a class="round-banner" href="/rounds/{{ current.id }}">
-  <strong>{{ current.title }}</strong>
-  <span>{% if current.status == 'ideas' %}is open: post a game idea and vote for the next game{% elif current.status == 'prototyping' %}: the top ideas are being built as prototypes{% elif current.status == 'voting' %}: play the prototypes and vote for the next game{% else %}: the winner is becoming a game{% endif %} ▶</span>
-</a>
-{% endif %}
-
 <section>
   <h2>Games</h2>
   {% if games %}
@@ -20,7 +13,7 @@
     <a class="card" href="/g/{{ g.slug }}">
       <h3>{{ g.name }}</h3>
       <p>{{ g.versions }} version{{ '' if g.versions == 1 else 's' }} · {{ g.open_suggestions }} open idea{{ '' if g.open_suggestions == 1 else 's' }}</p>
-      <span class="play">Play ▶</span>
+      <span class="play">Explore its branches ▶</span>
     </a>
     {% endfor %}
   </div>
@@ -32,8 +25,8 @@
 <section class="steps">
   <h2>How it works</h2>
   <ol>
-    <li><strong>Sign in and play.</strong> Sign in with GitHub, then play the current version.</li>
-    <li><strong>Reach a milestone.</strong> That unlocks the "What if…?" button for this version.</li>
+    <li><strong>Pick a branch and play.</strong> Every game is a tree of versions. Sign in with GitHub and play any of them.</li>
+    <li><strong>Reach a milestone.</strong> That lets you grow that exact version with a "What if…?" idea, or merge it with another branch.</li>
     <li><strong>Suggest and vote.</strong> One idea per day. Vote for the ideas of others who played.</li>
     <li><strong>Watch it evolve.</strong> The top idea is built by AI, checked by automatic tests and a review, and released as a new version with your name on it.</li>
   </ol>

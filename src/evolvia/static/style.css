@@ -121,3 +121,27 @@ table.xp td.neg { color: #ef476f; }
 .pick { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); margin: 0; }
 .merged code { color: var(--accent); }
 .status-queued, .status-live { background: rgba(6, 214, 160, 0.15); color: var(--accent); }
+
+/* branch-focused game pages */
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.95rem; color: var(--muted); }
+.crumbs strong { color: var(--fg); }
+.playing-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.4rem 1rem; align-items: baseline; background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; padding: 0.6rem 0.9rem; }
+.playing-bar strong { font-family: var(--display); font-size: 1.1rem; margin: 0 0.3rem; }
+.playing-bar + iframe, .playing-bar + .signin-card { border-top-left-radius: 0; border-top-right-radius: 0; }
+.pill.side { background: rgba(255, 209, 102, 0.15); color: var(--warm); }
+.small { font-size: 0.85rem; }
+.branches { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.branches li::before { content: "↳ "; color: var(--muted); }
+.grow-merge { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
+.action-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; display: grid; gap: 0.4rem; align-content: start; }
+.action-card h2 { margin: 0; }
+.pick-list { border: 1px solid var(--line); border-radius: 8px; padding: 0.4rem 0.7rem; margin: 0.3rem 0 0.6rem; max-height: 14rem; overflow: auto; display: grid; gap: 0.3rem; }
+.pick-list legend { color: var(--muted); font-size: 0.85rem; padding: 0 0.3rem; }
+.pick-list label { display: flex; gap: 0.45rem; align-items: baseline; color: var(--fg); font-size: 0.92rem; margin: 0; }
+.pick-list input { width: auto; }
+.elsewhere { margin-top: 1rem; }
+.elsewhere summary { cursor: pointer; color: var(--muted); }
+.elsewhere .ideas { margin-top: 0.6rem; }
+.lead { font-size: 1.05rem; color: #c9d4e3; max-width: 52rem; }
+.howto { margin: 0.4rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; max-width: 52rem; }
+.vlabel { font-family: var(--display); }

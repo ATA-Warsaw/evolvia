@@ -88,7 +88,10 @@ def test_platform_page_frames_the_play_host(monkeypatch):
     r = c.get(f"/g/{GAME}/v/{V0}")
     assert 'sandbox="allow-scripts"' in r.text and f"http://play.test/v/{V0}/index.html?t=" in r.text
     assert "frame-src http://play.test" in r.headers["content-security-policy"]
-    assert c.get(f"/g/{GAME}", follow_redirects=False).headers["location"] == f"/g/{GAME}/v/{V0}"
+    assert c.get(f"/g/{GAME}/main", follow_redirects=False).headers["location"] == f"/g/{GAME}/v/{V0}"
+    home = c.get(f"/g/{GAME}")   # a game's home is its tree of branches, not the main version
+    assert home.status_code == 200 and "Pick a branch" in home.text and "<iframe" not in home.text
+    assert "You are playing" in r.text and "Grow this branch" in r.text and "Merge with another branch" in r.text
 
 
 # ---------- sessions and milestones ----------
@@ -271,7 +274,7 @@ def test_multiverse_tree(monkeypatch):
 
     anon = TestClient(server.app, base_url="http://platform.test")
     r = anon.get(f"/g/{GAME}/tree?here={V2}")
-    assert r.status_code == 200 and "Multiverse" in r.text
+    assert r.status_code == 200 and "Pick a branch" in r.text and "main · start here" in r.text
     assert "Sparks are green." in r.text and "@carol" in r.text and "you were here" in r.text
     assert f'href="/g/{GAME}/v/{V2}"' in r.text and "Make main" not in r.text
     assert anon.get("/g/nope/tree").status_code == 404
@@ -382,7 +385,7 @@ def test_idea_round_to_new_game(monkeypatch):
     r = boss.post("/rounds", data={"title": "Round 1", "idea_hours": 1, "vote_hours": 1}, follow_redirects=False)
     rid = int(r.headers["location"].rsplit("/", 1)[1])
     assert boss.post("/rounds", data={"title": "Another"}, follow_redirects=False).status_code == 400  # one at a time
-    assert "Round 1" in plain.get("/").text
+    assert "Round 1" in plain.get("/rounds").text   # rounds are no longer advertised on the home page
 
     ideas = {}
     for login, title in [("ivy", "you steal seconds from others"), ("jack", "a snake that grows backwards"),
@@ -513,7 +516,7 @@ def test_players_suggest_merges_as_ideas(monkeypatch):
     with db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM suggestions WHERE merge_versions IS NOT NULL AND status = 'open'").fetchone()[0] == 1
     page = frank.get(f"/g/{GAME}/v/{V1}").text
-    assert "⑂ merge" in page and "⑂ Merge versions" in page
+    assert "⑂ merge" in page and "Merge with another branch" in page
 
     # dave reached a milestone in V0 (test_votes) and may vote; the merge idea is shown with a vote button on V1 too
     dave = client_as("dave", monkeypatch)

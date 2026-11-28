@@ -12,6 +12,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -198,7 +199,13 @@ def home(request: Request):
     return page(request, "home.html", games=games, current=current)
 
 
-@app.get("/g/{slug}")
+@app.get("/g/{slug}", response_class=HTMLResponse)
+def game_home(request: Request, slug: str):
+    """A game's home is its tree of branches: players pick where to play, grow or merge."""
+    return game_tree(request, slug)
+
+
+@app.get("/g/{slug}/main")
 def game_main(slug: str):
     with db.connect() as conn:
         g = conn.execute("SELECT main_version FROM games WHERE slug = ?", (slug,)).fetchone()
@@ -232,7 +239,18 @@ def game_version(request: Request, slug: str, vid: str):
             "WHERE s.game = ? AND s.status != 'open' ORDER BY COALESCE(s.updated_at, s.created_at) DESC LIMIT 20",
             (slug,),
         ).fetchall()
-        versions = conn.execute("SELECT * FROM versions WHERE game = ? ORDER BY created_at DESC", (slug,)).fetchall()
+        versions = conn.execute("SELECT * FROM versions WHERE game = ? ORDER BY created_at, id", (slug,)).fetchall()
+        by_id = {x["id"]: x for x in versions}
+        label = {x["id"]: short_label(x["changelog"], x["parent"], x["id"]) for x in versions}
+        path, cur, seen = [], vid, set()   # from the first version down to this one
+        while cur in by_id and cur not in seen:
+            seen.add(cur)
+            path.insert(0, {"id": cur, "label": label[cur]})
+            cur = by_id[cur]["parent"]
+        children = [{"id": x["id"], "label": label[x["id"]], "credited_login": x["credited_login"]}
+                    for x in versions if x["parent"] == vid]
+        others = [{"id": x["id"], "label": label[x["id"]]} for x in versions if x["id"] != vid]
+        mine_here = lambda x: x["base_version"] == vid or vid in merge_list(x)  # noqa: E731
         can = eligible(conn, login, vid)
         left = suggestions_left(conn, login) if login else 0
         proto = None
@@ -240,12 +258,25 @@ def game_version(request: Request, slug: str, vid: str):
             proto = conn.execute("SELECT r.*, i.title AS idea_title, i.login AS idea_login FROM rounds r "
                                  "JOIN ideas i ON i.proto_game = ? WHERE r.id = ?", (slug, game["round"])).fetchone()
         per_day = xp.totals(conn, login)["per_day"] if login else 0
+    builds = [{**dict(b), "mv": merge_list(b)} for b in builds]
     return page(
         request, "game.html", game=game, v=v, milestones=json.loads(v["milestones"]), mine=mine,
-        suggestions=suggestions, builds=builds, versions=versions, eligible=can, left=left, per_day=per_day, proto=proto,
+        ideas_here=[x for x in suggestions if mine_here(x)], ideas_elsewhere=[x for x in suggestions if not mine_here(x)],
+        builds_here=[b for b in builds if mine_here(b)], builds_elsewhere=[b for b in builds if not mine_here(b)],
+        builds=builds, path=path, children=children, others=others, label=label.get(vid, vid),
+        versions=versions, eligible=can, left=left, per_day=per_day, proto=proto,
         auto_votes=AUTO_BUILD_MIN_VOTES, play_origin=PLAY_URL,
         frame_src=f"{PLAY_URL}/v/{vid}/index.html?t={TICKETS.dumps(vid)}" if login else None,
     )
+
+
+def short_label(changelog: str | None, parent: str | None, vid: str) -> str:
+    """A few words that name a version for players: the start of its changelog."""
+    text = (changelog or "").strip()
+    if not parent and (not text or text.lower().startswith("version 0")):
+        return "The first version"
+    text = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0].rstrip(".!") if text else vid.rsplit("-", 1)[-1]
+    return text if len(text) <= 48 else text[:46].rsplit(" ", 1)[0] + "…"
 
 
 def version_tree(conn, slug: str, main: str | None) -> list[dict]:
@@ -256,7 +287,7 @@ def version_tree(conn, slug: str, main: str | None) -> list[dict]:
         "(SELECT COUNT(DISTINCT login) FROM sessions WHERE version = v.id) AS players, "
         "(SELECT COUNT(DISTINCT login) FROM milestones WHERE version = v.id) AS finishers "
         "FROM versions v WHERE v.game = ? ORDER BY v.created_at, v.id", (slug,)).fetchall()
-    nodes = {r["id"]: {**dict(r), "children": [], "on_main_line": False,
+    nodes = {r["id"]: {**dict(r), "children": [], "on_main_line": False, "label": short_label(r["changelog"], r["parent"], r["id"]),
                        "merged_from": json.loads(r["merged_from"]) if r["merged_from"] else []} for r in rows}
     roots = []
     for n in nodes.values():

@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Multiverse · {{ game.name }} · Evolvia{% endblock %}
+{% block title %}{{ game.name }} · Evolvia{% endblock %}
 {% macro node(n) %}
 <li class="{{ 'mainline' if n.on_main_line }}">
   <div class="vcard{{ ' is-main' if n.id == game.main_version }}{{ ' is-here' if n.id == here }}">
     <div class="vhead">
       {% if can_pick %}<input type="checkbox" class="pick" name="versions" value="{{ n.id }}" form="merge-form" aria-label="Pick {{ n.id }} to merge">{% endif %}
-      <code>{{ n.id }}</code>
-      {% if n.id == game.main_version %}<span class="pill">main</span>{% endif %}
+      <strong class="vlabel">{{ n.label }}</strong>
+      {% if n.id == game.main_version %}<span class="pill">main · start here</span>{% endif %}
       {% if n.id == here %}<span class="pill here">you were here</span>{% endif %}
+      <code class="muted">{{ n.id }}</code>
       <span class="muted">{{ n.created_at[:10] }}</span>
     </div>
     <p>{{ n.changelog or ('The first version.' if not n.parent else 'No description.') }}</p>
@@ -25,9 +26,13 @@
 {% endmacro %}
 {% block main %}
 <div class="game-head">
-  <h1>The {{ game.name }} Multiverse</h1>
-  <p class="muted">{{ count }} version{{ '' if count == 1 else 's' }}. Every idea that was built is a branch, and every branch stays playable. The highlighted line leads to the main version, the one new players get.</p>
-  <p><a href="/g/{{ game.slug }}">◀ Back to the main version</a></p>
+  <h1>{{ game.name }}</h1>
+  <p class="lead">This game has <strong>{{ count }} version{{ '' if count == 1 else 's' }}</strong>, grown by its players. Every built idea is a new branch, and every branch stays playable.</p>
+  <ol class="howto">
+    <li><strong>Pick a branch</strong> and press <em>Play</em>. New here? Start with the one marked <span class="pill">main</span>.</li>
+    <li><strong>Grow it:</strong> reach a milestone, then suggest a change. It is built on top of that exact version.</li>
+    <li><strong>Merge branches:</strong> like features from two branches? Tick them below and suggest combining them.</li>
+  </ol>
 </div>
 {% if can_pick %}
 <form id="merge-form" class="merge-bar" method="post" action="/g/{{ game.slug }}/merge-idea">

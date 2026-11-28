@@ -1,20 +1,60 @@
 {% extends "base.html" %}
-{% block title %}{{ game.name }} · Evolvia{% endblock %}
+{% block title %}{{ label }} · {{ game.name }} · Evolvia{% endblock %}
+{% macro idea_card(s, show_base=False) %}
+<li data-build="{{ s.id }}" data-status="{{ s.status }}">
+  <div class="votes">{{ s.votes }}</div>
+  <div class="idea">
+    <strong>{% if s.mv %}<span class="pill">⑂ merge</span> {% endif %}What if {{ s.title }}</strong>
+    {% if s.mv %}<p>{% for x in s.mv %}<a href="/g/{{ game.slug }}/v/{{ x }}"><code>{{ x }}</code></a>{{ ' + ' if not loop.last }}{% endfor %}</p>
+    {% elif s.body and s.status == 'open' %}<p>{{ s.body }}</p>{% endif %}
+    <span class="muted">by @{{ s.login }}{% if show_base and not s.mv %} · grows from <a href="/g/{{ game.slug }}/v/{{ s.base_version }}"><code>{{ s.base_version }}</code></a>{% endif %}</span>
+    {% if s.status != 'open' %}
+    <p class="note">{% if s.status in ('accepted', 'building') %}<span class="spinner" aria-hidden="true"></span>{% endif %}{{ s.build_note }}</p>
+    <a class="new-version" href="/g/{{ game.slug }}/v/{{ s.result_version or '' }}" {% if not s.result_version %}hidden{% endif %}>Play the new version ▶</a>
+    {% endif %}
+  </div>
+  <div class="actions">
+    {% if s.status == 'open' %}
+      {% if s.can_vote %}<form method="post" action="/suggestions/{{ s.id }}/vote"><button class="small">Vote</button></form>
+      {% elif s.voted %}<span class="pill">voted</span>{% endif %}
+      {% if is_admin %}
+      <form method="post" action="/suggestions/{{ s.id }}/accept"><button class="small">Build this</button></form>
+      <form method="post" action="/suggestions/{{ s.id }}/reject"><button class="small link">Reject</button></form>
+      {% endif %}
+    {% else %}
+      <span class="pill status-{{ s.status }}">{{ s.status }}</span>
+      {% if is_admin and s.status == 'failed' %}<form method="post" action="/suggestions/{{ s.id }}/accept"><button class="small">Retry</button></form>{% endif %}
+    {% endif %}
+  </div>
+</li>
+{% endmacro %}
+
 {% block main %}
-<div class="game-head">
-  <h1>{{ game.name }}</h1>
-  <p class="muted">
-    Version <code>{{ v.id }}</code>{% if v.id == game.main_version %} · <span class="pill">main</span>{% else %} · <a href="/g/{{ game.slug }}">go to the main version</a>{% endif %}
-    · <a href="/g/{{ game.slug }}/tree?here={{ v.id }}">Multiverse</a>
-    {% if not proto %}· <a href="/g/{{ game.slug }}/tree?here={{ v.id }}#merge-form">⑂ Merge versions</a>{% endif %}
-    {% if v.credited_login %} · idea by <a href="https://github.com/{{ v.credited_login }}">@{{ v.credited_login }}</a>{% endif %}
-  </p>
-</div>
+<nav class="crumbs" aria-label="Where you are in the game's tree">
+  <a href="/g/{{ game.slug }}">{{ game.name }} · tree</a>
+  {% for p in path %}
+    <span aria-hidden="true">→</span>
+    {% if p.id == v.id %}<strong aria-current="page">{{ p.label }}</strong>{% else %}<a href="/g/{{ game.slug }}/v/{{ p.id }}">{{ p.label }}</a>{% endif %}
+    {% if p.id == game.main_version %}<span class="pill">main</span>{% endif %}
+  {% endfor %}
+</nav>
 
 <div class="layout">
   <div class="stage">
+    <div class="playing-bar">
+      <div>
+        <span class="muted">You are playing</span>
+        <strong>{{ label }}</strong>
+        <code>{{ v.id }}</code>
+        {% if v.id == game.main_version %}<span class="pill">main</span>{% else %}<span class="pill side">a side branch</span>{% endif %}
+      </div>
+      <div class="muted">
+        {% if v.credited_login %}idea by <a href="https://github.com/{{ v.credited_login }}">@{{ v.credited_login }}</a> · {% endif %}
+        <a href="/g/{{ game.slug }}/tree?here={{ v.id }}">see it in the tree</a>
+      </div>
+    </div>
     {% if frame_src %}
-    <iframe id="game" src="{{ frame_src }}" sandbox="allow-scripts" title="{{ game.name }}"
+    <iframe id="game" src="{{ frame_src }}" sandbox="allow-scripts" title="{{ game.name }}: {{ label }}"
             data-version="{{ v.id }}" data-play-origin="{{ play_origin }}" data-signed-in="yes"></iframe>
     <p id="status" class="muted" role="status">Click the game, then use the arrow keys.</p>
     {% else %}
@@ -24,17 +64,18 @@
       <a class="button" href="/login?next={{ request.url.path }}">Sign in with GitHub</a>
     </div>
     {% endif %}
-    {% if v.changelog %}<p class="changelog"><strong>What changed:</strong> {{ v.changelog }}</p>{% endif %}
+    {% if v.changelog %}<p class="changelog"><strong>What this version changed:</strong> {{ v.changelog }}</p>{% endif %}
   </div>
 
   <aside>
     <section>
-      <h2>Milestones</h2>
+      <h2>Milestones in this version</h2>
       <ul class="milestones">
         {% for m in milestones %}
         <li data-milestone="{{ m.id }}" class="{{ 'done' if m.id in mine }}">{{ '✓' if m.id in mine else '○' }} {{ m.name }}</li>
         {% endfor %}
       </ul>
+      {% if not proto %}<p class="muted small">A milestone here lets you grow or merge this branch.</p>{% endif %}
     </section>
 
     {% if proto %}
@@ -44,86 +85,93 @@
       <p class="muted">Reach a milestone here, then vote for it on the round page.</p>
     </section>
     {% else %}
-    <section id="whatif">
-      <h2>What if…?</h2>
-      {% if not me %}
-        <p class="muted">Sign in and reach a milestone to suggest a change.</p>
-      {% elif not eligible %}
-        <p class="muted" id="locked">Reach a milestone in this version to unlock suggestions.</p>
-      {% elif left <= 0 and not is_admin %}
-        <p class="muted">You used today's {{ 'idea' if per_day == 1 else 'ideas' }} ({{ per_day }} per day at your level). Vote for other ideas below! <a href="/p/{{ me }}">Your XP</a></p>
+    <section>
+      <h2>Branches from here</h2>
+      {% if children %}
+      <ul class="branches">
+        {% for c in children %}<li><a href="/g/{{ game.slug }}/v/{{ c.id }}">{{ c.label }}</a>{% if c.id == game.main_version %} <span class="pill">main</span>{% endif %}{% if c.credited_login %} <span class="muted">@{{ c.credited_login }}</span>{% endif %}</li>{% endfor %}
+      </ul>
       {% else %}
-        <form method="post" action="/g/{{ game.slug }}/v/{{ v.id }}/suggest">
-          <label for="title">What if…</label>
-          <input id="title" name="title" maxlength="140" required placeholder="the drifters slowed down when you are low on lives?">
-          <label for="body">More details (optional)</label>
-          <textarea id="body" name="body" maxlength="2000" rows="3"></textarea>
-          <button>Suggest</button>
-        </form>
+      <p class="muted">Nothing has grown from this version yet. Your idea could be the first branch.</p>
       {% endif %}
+      {% if is_admin and v.id != game.main_version %}<form method="post" action="/g/{{ game.slug }}/v/{{ v.id }}/promote"><button class="small link">Make this the main version</button></form>{% endif %}
     </section>
     {% endif %}
   </aside>
 </div>
 
 {% if not proto %}
+<section class="grow-merge">
+  <article id="whatif" class="action-card">
+    <h2>🌱 Grow this branch</h2>
+    <p class="muted">Your idea is built on top of <strong>{{ label }}</strong>. It becomes a new branch; this version stays playable as it is.</p>
+    {% if not me %}
+      <p><a href="/login?next={{ request.url.path }}">Sign in</a> and reach a milestone in this version to suggest a change.</p>
+    {% elif not eligible %}
+      <p id="locked">Reach a milestone in this version (or the one it grew from) to unlock this.</p>
+    {% elif left <= 0 and not is_admin %}
+      <p>You used today's {{ 'idea' if per_day == 1 else 'ideas' }} ({{ per_day }} per day at your level). Vote for other ideas below! <a href="/p/{{ me }}">Your XP</a></p>
+    {% else %}
+      <form method="post" action="/g/{{ game.slug }}/v/{{ v.id }}/suggest">
+        <label for="title">What if…</label>
+        <input id="title" name="title" maxlength="140" required placeholder="the drifters slowed down when you are low on lives?">
+        <label for="body">More details (optional)</label>
+        <textarea id="body" name="body" maxlength="2000" rows="2"></textarea>
+        <button>Suggest a new branch</button>
+      </form>
+    {% endif %}
+  </article>
+
+  <article id="merge" class="action-card">
+    <h2>⑂ Merge with another branch</h2>
+    <p class="muted">Combine <strong>{{ label }}</strong> with other versions into one that keeps every feature. This version is the base.</p>
+    {% if not others %}
+      <p class="muted">There is no other branch yet.</p>
+    {% elif not me %}
+      <p><a href="/login?next={{ request.url.path }}">Sign in</a> to suggest a merge.</p>
+    {% else %}
+      <form method="post" action="/g/{{ game.slug }}/merge-idea">
+        <input type="hidden" name="versions" value="{{ v.id }}">
+        <fieldset class="pick-list">
+          <legend>Merge with (pick 1 to 3)</legend>
+          {% for o in others %}
+          <label><input type="checkbox" name="versions" value="{{ o.id }}"> {{ o.label }} <code>{{ o.id }}</code>{% if o.id == game.main_version %} <span class="pill">main</span>{% endif %}</label>
+          {% endfor %}
+        </fieldset>
+        {% if eligible or is_admin %}
+          {% if left > 0 or is_admin %}<button>Suggest this merge</button>{% else %}<p class="muted">No ideas left today for your level.</p>{% endif %}
+          {% if is_admin %}<button class="link" formaction="/g/{{ game.slug }}/merge">Merge now (admin)</button>{% endif %}
+        {% else %}
+          <p class="muted">Reach a milestone in this version to suggest a merge.</p>
+        {% endif %}
+      </form>
+    {% endif %}
+  </article>
+</section>
+
 <section id="suggestions">
-  <h2>Ideas</h2>
+  <h2>Ideas for this version</h2>
   {% if auto_votes > 0 %}<p class="muted">The top idea with {{ auto_votes }} or more votes is built automatically by Claude.</p>{% endif %}
-  {% if suggestions %}
-  <ul class="ideas">
-    {% for s in suggestions %}
-    <li>
-      <div class="votes">{{ s.votes }}</div>
-      <div class="idea">
-        <strong>{% if s.mv %}<span class="pill">⑂ merge</span> {% endif %}What if {{ s.title }}</strong>
-        {% if s.mv %}<p>{% for x in s.mv %}<a href="/g/{{ game.slug }}/v/{{ x }}"><code>{{ x }}</code></a>{{ ' + ' if not loop.last }}{% endfor %}</p>
-        {% elif s.body %}<p>{{ s.body }}</p>{% endif %}
-        <span class="muted">by @{{ s.login }}{% if not s.mv %} · on <code>{{ s.base_version }}</code>{% endif %}</span>
-      </div>
-      <div class="actions">
-      {% if s.can_vote %}
-      <form method="post" action="/suggestions/{{ s.id }}/vote"><button class="small">Vote</button></form>
-      {% elif s.voted %}<span class="pill">voted</span>{% endif %}
-      {% if is_admin %}
-      <form method="post" action="/suggestions/{{ s.id }}/accept"><button class="small">Build this</button></form>
-      <form method="post" action="/suggestions/{{ s.id }}/reject"><button class="small link">Reject</button></form>
-      {% endif %}
-      </div>
-    </li>
-    {% endfor %}
-  </ul>
+  {% if ideas_here %}
+  <ul class="ideas">{% for s in ideas_here %}{{ idea_card(s) }}{% endfor %}</ul>
   {% else %}
-  <p class="muted">No ideas yet. Be the first!</p>
+  <p class="muted">No ideas for this version yet.</p>
   {% endif %}
 </section>
 
-<section id="builds" {% if not builds %}hidden{% endif %} data-game="{{ game.slug }}">
-  <h2>Being built and done</h2>
-  <ul class="ideas">
-    {% for s in builds %}
-    <li data-build="{{ s.id }}">
-      <div class="votes">{{ s.votes }}</div>
-      <div class="idea">
-        <strong>What if {{ s.title }}</strong>
-        <span class="muted">by @{{ s.login }}</span>
-        <p class="note">{% if s.status in ('accepted', 'building') %}<span class="spinner" aria-hidden="true"></span>{% endif %}{{ s.build_note }}</p>
-        <a class="new-version" href="/g/{{ game.slug }}/v/{{ s.result_version or '' }}" {% if not s.result_version %}hidden{% endif %}>Play the new version ▶</a>
-      </div>
-      <div class="actions"><span class="pill status-{{ s.status }}">{{ s.status }}</span>
-      {% if is_admin and s.status == 'failed' %}<form method="post" action="/suggestions/{{ s.id }}/accept"><button class="small">Retry</button></form>{% endif %}
-      </div>
-    </li>
-    {% endfor %}
-  </ul>
+<section id="builds" data-game="{{ game.slug }}" {% if not builds_here and not ideas_elsewhere and not builds_elsewhere %}hidden{% endif %}>
+  {% if builds_here %}
+  <h2>Being built from this version, and done</h2>
+  <ul class="ideas">{% for s in builds_here %}{{ idea_card(s) }}{% endfor %}</ul>
+  {% endif %}
+  {% if ideas_elsewhere or builds_elsewhere %}
+  <details class="elsewhere">
+    <summary>On other branches: {{ ideas_elsewhere|length }} open idea{{ '' if ideas_elsewhere|length == 1 else 's' }}, {{ builds_elsewhere|length }} built or in progress</summary>
+    {% if ideas_elsewhere %}<ul class="ideas">{% for s in ideas_elsewhere %}{{ idea_card(s, True) }}{% endfor %}</ul>{% endif %}
+    {% if builds_elsewhere %}<ul class="ideas">{% for s in builds_elsewhere %}{{ idea_card(s, True) }}{% endfor %}</ul>{% endif %}
+  </details>
+  {% endif %}
 </section>
-
 {% endif %}
-<section id="versions">
-  <h2>Versions</h2>
-  <p>{{ versions|length }} version{{ '' if versions|length == 1 else 's' }} so far. <a href="/g/{{ game.slug }}/tree?here={{ v.id }}">Open the Multiverse</a> to see how the game branched and play any version.</p>
-  {% if not proto and versions|length >= 2 %}<p><a class="button small" href="/g/{{ game.slug }}/tree?here={{ v.id }}#merge-form">⑂ Merge versions</a> <span class="muted">Like two versions? Suggest combining them into one.</span></p>{% endif %}
-  {% if is_admin and v.id != game.main_version %}<form class="inline" method="post" action="/g/{{ game.slug }}/v/{{ v.id }}/promote"><button class="small">Make this the main version</button></form>{% endif %}
-</section>
 {% endblock %}
 {% block scripts %}<script src="/static/game.js"></script><script src="/static/builds.js"></script>{% endblock %}
