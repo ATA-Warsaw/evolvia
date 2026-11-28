@@ -4,7 +4,7 @@
 <li data-build="{{ s.id }}" data-status="{{ s.status }}">
   <div class="votes">{{ s.votes }}</div>
   <div class="idea">
-    <strong>{% if s.mv %}<span class="pill">⑂ merge</span> {% endif %}What if {{ s.title }}</strong>
+    <strong>{% if s.mv %}<span class="pill">⑂ merge</span> {% endif %}What if {{ s.title|idea }}</strong>
     {% if s.mv %}<p>{% for x in s.mv %}<a href="/g/{{ game.slug }}/v/{{ x }}"><code>{{ x }}</code></a>{{ ' + ' if not loop.last }}{% endfor %}</p>
     {% elif s.body and s.status == 'open' %}<p>{{ s.body }}</p>{% endif %}
     <span class="muted">by @{{ s.login }}{% if show_base and not s.mv %} · grows from <a href="/g/{{ game.slug }}/v/{{ s.base_version }}"><code>{{ s.base_version }}</code></a>{% endif %}</span>

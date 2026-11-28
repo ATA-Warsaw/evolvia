@@ -555,3 +555,9 @@ def test_slack_messages_escape_player_text():
     assert key == "s7" and broadcast and "Sparks are green." in text and "/g/spark-run/v/spark-run-abc" in text
     assert notify.render({"type": "SessionStarted", "actor": "eve", "data": {}}, names) is None
     assert TestClient(server.app, base_url="http://platform.test").get("/api/games").json()[0]["slug"] == GAME
+
+
+def test_what_if_is_not_doubled():
+    assert server.strip_what_if("What if the sparks moved?") == "the sparks moved?"
+    assert server.strip_what_if("what if, bombs exploded") == "bombs exploded"
+    assert server.strip_what_if("whatever happens") == "whatever happens"

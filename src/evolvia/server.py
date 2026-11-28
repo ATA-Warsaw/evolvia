@@ -55,6 +55,14 @@ ASSET_VERSION = hashlib.sha256(b"".join(f.read_bytes() for f in sorted((HERE / "
 templates.env.globals["asset_version"] = ASSET_VERSION
 
 
+def strip_what_if(text: str) -> str:
+    """Players often type "What if ..." into a box that already says "What if": keep it once."""
+    return re.sub(r"^\s*what\s+if\b[\s,:.…-]*", "", text or "", flags=re.IGNORECASE)
+
+
+templates.env.filters["idea"] = strip_what_if
+
+
 # ---------- the play address: static game files only ----------
 
 @app.middleware("http")
@@ -597,7 +605,7 @@ async def end_session(request: Request, sid: int):
 @app.post("/g/{slug}/v/{vid}/suggest")
 def suggest(request: Request, slug: str, vid: str, title: str = Form(...), body: str = Form("")):
     login = need_login(request)
-    title, body = title.strip()[:140], body.strip()[:2000]
+    title, body = strip_what_if(title).strip()[:140], body.strip()[:2000]
     if len(title) < 5:
         raise HTTPException(400, "Describe your idea in at least a few words")
     with db.connect() as conn:

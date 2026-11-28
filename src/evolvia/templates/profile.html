@@ -32,7 +32,7 @@
 <section>
   <h2>Ideas that went live</h2>
   <ul class="versions">
-    {% for s in live %}<li><a href="/g/{{ s.game }}/v/{{ s.result_version }}">What if {{ s.title }}</a></li>{% endfor %}
+    {% for s in live %}<li><a href="/g/{{ s.game }}/v/{{ s.result_version }}">What if {{ s.title|idea }}</a></li>{% endfor %}
   </ul>
 </section>
 {% endif %}
