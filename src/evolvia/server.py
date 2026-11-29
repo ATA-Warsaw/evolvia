@@ -152,12 +152,73 @@ def version_row(conn, vid: str):
     return v
 
 
+# ---------- merged versions are retired: hidden, their page forwards to the merged version ----------
+
+def merged_into(conn, vid: str) -> list[str]:
+    """Every version retired (directly or through earlier merges) into vid."""
+    out, todo = [], [vid]
+    while todo:
+        rows = [r["id"] for r in conn.execute("SELECT id FROM versions WHERE retired_into = ?", (todo.pop(),))]
+        out += [r for r in rows if r not in out]
+        todo += rows
+    return out
+
+
+def final_version(conn, vid: str) -> str:
+    """Follow retired_into to the version that is shown now."""
+    seen = set()
+    while vid not in seen:
+        seen.add(vid)
+        r = conn.execute("SELECT retired_into FROM versions WHERE id = ?", (vid,)).fetchone()
+        if not r or not r["retired_into"]:
+            return vid
+        vid = r["retired_into"]
+    return vid
+
+
+def retire_merged(conn, game: str, merged: str, sources: list[str], actor: str = "worker") -> None:
+    """After a merge: hide the versions that went into it. Main moves to the merged version if it was one of them,
+    and open ideas on them move to the merged version. Git branches stay as history."""
+    sources = [x for x in sources if x != merged]
+    if not sources:
+        return
+    marks = ",".join("?" * len(sources))
+    conn.execute(f"UPDATE versions SET retired_into = ? WHERE game = ? AND id IN ({marks}) AND retired_into IS NULL",
+                 (merged, game, *sources))
+    g = conn.execute("SELECT main_version FROM games WHERE slug = ?", (game,)).fetchone()
+    if g and g["main_version"] in sources:
+        conn.execute("UPDATE games SET main_version = ? WHERE slug = ?", (merged, game))
+        db.emit(conn, "VersionPromoted", actor, game=game, version=merged, reason="the main version was merged into it")
+    conn.execute(f"UPDATE suggestions SET base_version = ? WHERE game = ? AND status = 'open' AND merge_versions IS NULL "
+                 f"AND base_version IN ({marks})", (merged, game, *sources))
+    for s in conn.execute("SELECT id, merge_versions FROM suggestions WHERE game = ? AND status = 'open' AND merge_versions IS NOT NULL",
+                          (game,)).fetchall():
+        old = json.loads(s["merge_versions"])
+        new = list(dict.fromkeys(merged if x in sources else x for x in old))
+        if new == old:
+            continue
+        if len(new) < 2:
+            set_status(conn, s["id"], "rejected", "These versions were already merged.")
+        else:
+            conn.execute("UPDATE suggestions SET merge_versions = ?, base_version = ? WHERE id = ?", (json.dumps(new), new[0], s["id"]))
+    db.emit(conn, "VersionsRetired", actor, game=game, merged_into=merged, versions=sources)
+
+
+def retire_existing_merges() -> None:
+    """One-off for merges made before retiring existed; harmless to run again."""
+    with db.connect() as conn:
+        for m in conn.execute("SELECT * FROM merges WHERE status = 'live' AND result_version IS NOT NULL").fetchall():
+            if conn.execute("SELECT 1 FROM versions WHERE retired_into IS NULL AND id IN (SELECT value FROM json_each(?))",
+                            (m["versions"],)).fetchone():
+                retire_merged(conn, m["game"], m["result_version"], json.loads(m["versions"]), actor="system")
+
+
 def eligible(conn, login: str | None, vid: str) -> bool:
     """A player may suggest and vote on a version after reaching a milestone in it or in its parent."""
     if not login:
         return False
     v = conn.execute("SELECT parent FROM versions WHERE id = ?", (vid,)).fetchone()
-    ids = [vid] + ([v["parent"]] if v and v["parent"] else [])
+    ids = [vid] + ([v["parent"]] if v and v["parent"] else []) + merged_into(conn, vid)
     q = f"SELECT 1 FROM milestones WHERE login = ? AND version IN ({','.join('?' * len(ids))}) LIMIT 1"
     return conn.execute(q, (login, *ids)).fetchone() is not None
 
@@ -202,7 +263,7 @@ def health():
 def home(request: Request):
     with db.connect() as conn:
         games = [{**dict(g), "thumb": has_thumb(g["main_version"] or "")} for g in conn.execute(
-            "SELECT g.*, (SELECT COUNT(*) FROM versions v WHERE v.game = g.slug) AS versions, "
+            "SELECT g.*, (SELECT COUNT(*) FROM versions v WHERE v.game = g.slug AND v.retired_into IS NULL) AS versions, "
             "(SELECT COUNT(*) FROM suggestions s WHERE s.game = g.slug AND s.status = 'open') AS open_suggestions "
             "FROM games g WHERE g.kind = 'game' ORDER BY g.created_at")]
         rounds.advance(conn)
@@ -233,6 +294,8 @@ def game_version(request: Request, slug: str, vid: str):
         v = version_row(conn, vid)
         if not game or v["game"] != slug:
             raise HTTPException(404, "No such game version")
+        if v["retired_into"]:  # merged into a newer version: show that one
+            return RedirectResponse(f"/g/{slug}/v/{final_version(conn, vid)}", status_code=302)
         can_vote_here = eligible(conn, login, vid)
         mine = {r["milestone"] for r in conn.execute(
             "SELECT milestone FROM milestones WHERE login = ? AND version = ?", (login, vid))} if login else set()
@@ -253,14 +316,21 @@ def game_version(request: Request, slug: str, vid: str):
         versions = conn.execute("SELECT * FROM versions WHERE game = ? ORDER BY created_at, id", (slug,)).fetchall()
         by_id = {x["id"]: x for x in versions}
         label = {x["id"]: short_label(x["changelog"], x["parent"], x["id"]) for x in versions}
+        def shown_parent(x):  # nearest ancestor that was not merged away
+            up, seen = x["parent"], set()
+            while up in by_id and by_id[up]["retired_into"] and up not in seen:
+                seen.add(up)
+                up = by_id[up]["parent"]
+            return up
         path, cur, seen = [], vid, set()   # from the first version down to this one
         while cur in by_id and cur not in seen:
             seen.add(cur)
             path.insert(0, {"id": cur, "label": label[cur]})
-            cur = by_id[cur]["parent"]
+            cur = shown_parent(by_id[cur])
+        shown = [x for x in versions if not x["retired_into"]]
         children = [{"id": x["id"], "label": label[x["id"]], "credited_login": x["credited_login"],
-                     "thumb": has_thumb(x["id"])} for x in versions if x["parent"] == vid]
-        others = [{"id": x["id"], "label": label[x["id"]], "thumb": has_thumb(x["id"])} for x in versions if x["id"] != vid]
+                     "thumb": has_thumb(x["id"])} for x in shown if shown_parent(x) == vid]
+        others = [{"id": x["id"], "label": label[x["id"]], "thumb": has_thumb(x["id"])} for x in shown if x["id"] != vid]
         links = code_links(game["repo"], v, by_id[v["parent"]]["sha"] if v["parent"] in by_id else None,
                            merges_by_version(conn, slug))
         mine_here = lambda x: x["base_version"] == vid or vid in merge_list(x)  # noqa: E731
@@ -307,7 +377,7 @@ def thumb(name: str):
 def thumbs_missing(request: Request, limit: int = 2):
     need_worker(request)
     with db.connect() as conn:
-        rows = conn.execute("SELECT v.id, v.sha, g.repo FROM versions v JOIN games g ON g.slug = v.game "
+        rows = conn.execute("SELECT v.id, v.sha, g.repo FROM versions v JOIN games g ON g.slug = v.game WHERE v.retired_into IS NULL "
                             "ORDER BY v.created_at DESC, v.id").fetchall()
     out = [dict(r) for r in rows if not has_thumb(r["id"]) and not (THUMBS / f"{r['id']}.failed").exists()]
     return out[:max(1, min(limit, 50))]
@@ -386,14 +456,21 @@ def version_tree(conn, slug: str, main: str | None) -> list[dict]:
     for n in nodes.values():
         parent = nodes.get(n["parent"])
         n["links"] = code_links(repo, n, parent["sha"] if parent else None, merge_of)
+    for n in nodes.values():   # a branch whose parent was merged away hangs on its nearest shown ancestor
+        up, seen = n["parent"], set()
+        while up in nodes and nodes[up]["retired_into"] and up not in seen:
+            seen.add(up)
+            up = nodes[up]["parent"]
+        n["shown_parent"] = up
+    nodes = {k: n for k, n in nodes.items() if not n["retired_into"]}
     roots = []
     for n in nodes.values():
-        (nodes[n["parent"]]["children"] if n["parent"] in nodes else roots).append(n)
+        (nodes[n["shown_parent"]]["children"] if n["shown_parent"] in nodes else roots).append(n)
     seen, vid = set(), main  # mark the path from the root to the main version
     while vid in nodes and vid not in seen:
         seen.add(vid)
         nodes[vid]["on_main_line"] = True
-        vid = nodes[vid]["parent"]
+        vid = nodes[vid]["shown_parent"]
     return roots
 
 
@@ -404,7 +481,7 @@ def game_tree(request: Request, slug: str, here: str = ""):
         if not game:
             raise HTTPException(404, "No such game")
         roots = version_tree(conn, slug, game["main_version"])
-        count = conn.execute("SELECT COUNT(*) FROM versions WHERE game = ?", (slug,)).fetchone()[0]
+        count = conn.execute("SELECT COUNT(*) FROM versions WHERE game = ? AND retired_into IS NULL", (slug,)).fetchone()[0]
         merges = [{**dict(m), "versions": json.loads(m["versions"])} for m in conn.execute(
             "SELECT * FROM merges WHERE game = ? ORDER BY id DESC LIMIT 10", (slug,))]
         login = me(request)
@@ -431,6 +508,8 @@ async def merge_request(request: Request, slug: str):
             f"SELECT * FROM versions WHERE game = ? AND id IN ({','.join('?' * len(picked))})", (slug, *picked))}
         if len(rows) != len(picked):
             raise HTTPException(404, "Unknown version")
+        if any(r["retired_into"] for r in rows.values()):
+            raise HTTPException(400, "One of these versions was already merged into a newer one")
         mid = conn.execute("INSERT INTO merges (game, versions, login, build_note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                            (slug, json.dumps(picked), login, "Waiting for the builder", db.now(), db.now())).lastrowid
         db.emit(conn, "MergeRequested", login, game=slug, merge=mid, versions=picked)
@@ -454,6 +533,8 @@ async def merge_idea(request: Request, slug: str):
             f"SELECT * FROM versions WHERE game = ? AND id IN ({','.join('?' * len(picked))})", (slug, *picked))}
         if len(rows) != len(picked):
             raise HTTPException(404, "Unknown version")
+        if any(r["retired_into"] for r in rows.values()):
+            raise HTTPException(400, "One of these versions was already merged into a newer one")
         if not eligible_any(conn, login, picked):
             raise HTTPException(403, "Reach a milestone in one of these versions first")
         if not is_admin(login) and suggestions_left(conn, login) <= 0:
@@ -550,6 +631,7 @@ async def merge_result(request: Request, mid: int):
         conn.execute("UPDATE merges SET status = 'live', result_version = ?, build_note = ?, updated_at = ? WHERE id = ?",
                      (vid, str(body.get("changelog", ""))[:500], db.now(), mid))
         db.emit(conn, "VersionsMerged", "worker", game=m["game"], merge=mid, version=vid, versions=versions)
+        retire_merged(conn, m["game"], vid, versions)
         if m["suggestion"]:  # a player's merge idea: it went live like any idea
             set_status(conn, m["suggestion"], "live", str(body.get("changelog", ""))[:500], result_version=vid)
             db.emit(conn, "BuildSucceeded", "worker", game=m["game"], suggestion=m["suggestion"], version=vid, author=m["login"])
@@ -1192,6 +1274,9 @@ def xp_csv(request: Request):
             w.writerow([login, names.get(login.lower(), ""), t["level"], t["current"], t["lifetime"], live, bugs])
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="evolvia-xp.csv"'})
+
+
+retire_existing_merges()
 
 
 # ---------- public event feed (for students' consumers) ----------

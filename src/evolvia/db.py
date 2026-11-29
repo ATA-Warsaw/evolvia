@@ -163,6 +163,7 @@ MIGRATIONS = [
     ("versions", "merged_from", "TEXT"),                            # JSON list of version ids for merged versions
     ("suggestions", "merge_versions", "TEXT"),                      # merge ideas: JSON list of version ids, first = base
     ("merges", "suggestion", "INTEGER"),                            # the idea a merge was built for (players' merge ideas)
+    ("versions", "retired_into", "TEXT"),                           # merged into this version: hidden, its page forwards there
 ]
 
 

@@ -486,6 +486,16 @@ def test_merge_versions(monkeypatch):
         v = conn.execute("SELECT * FROM versions WHERE id = ?", (vid,)).fetchone()
         m = conn.execute("SELECT * FROM merges WHERE id = ?", (job["merge"],)).fetchone()
     assert json.loads(v["merged_from"]) == [V1, V0] and (m["status"], m["result_version"]) == ("live", vid)
+    # the merged versions are retired: hidden, forwarded, main moved to the merged one
+    with db.connect() as conn:
+        rows = conn.execute("SELECT id, retired_into FROM versions WHERE id IN (?, ?)", (V0, V1))
+        assert {r["id"]: r["retired_into"] for r in rows} == {V0: vid, V1: vid}
+        assert conn.execute("SELECT main_version FROM games WHERE slug = ?", (GAME,)).fetchone()["main_version"] == vid
+    assert boss.get(f"/g/{GAME}/v/{V0}", follow_redirects=False).headers["location"] == f"/g/{GAME}/v/{vid}"
+    tree = boss.get(f"/g/{GAME}").text
+    assert f'value="{V0}"' not in tree and f'value="{vid}"' in tree
+    assert boss.post(f"/g/{GAME}/merge", data={"versions": [V0, vid]}, follow_redirects=False).status_code == 400
+    assert "VersionsRetired" in [e["type"] for e in plain.get("/api/events").json()]
     page = boss.get(f"/g/{GAME}/tree").text
     assert "Merged from" in page and "Play the merged version" in page
     assert "VersionsMerged" in [e["type"] for e in plain.get("/api/events").json()]
@@ -493,7 +503,15 @@ def test_merge_versions(monkeypatch):
 
 # ---------- Slack announcer ----------
 
+def unretire():
+    """Tests after test_merge_versions use V0 and V1 again: show them and make V0 main."""
+    with db.connect() as conn:
+        conn.execute("UPDATE versions SET retired_into = NULL")
+        conn.execute("UPDATE games SET main_version = ? WHERE slug = ?", (V0, GAME))
+
+
 def test_players_suggest_merges_as_ideas(monkeypatch):
+    unretire()
     with db.connect() as conn:
         conn.execute("UPDATE suggestions SET status = 'live' WHERE status IN ('open', 'accepted', 'building')")
         conn.execute("UPDATE merges SET status = 'live' WHERE status IN ('queued', 'building')")
@@ -564,6 +582,7 @@ def test_what_if_is_not_doubled():
 
 
 def test_version_screenshots(monkeypatch):
+    unretire()
     plain = TestClient(server.app, base_url="http://platform.test")
     assert plain.get("/api/worker/thumbs/missing").status_code == 401
     missing = plain.get("/api/worker/thumbs/missing?limit=50", headers=W).json()
@@ -584,6 +603,7 @@ def test_version_screenshots(monkeypatch):
 
 
 def test_github_links(monkeypatch):
+    unretire()
     assert server.code_links("o/r", {"id": "g-1", "sha": "b" * 40, "suggestion_id": 7, "credited_login": "Rita-ST"}, "a" * 40, {}) == {
         "code": f"https://github.com/o/r/tree/{'b' * 40}", "changes": f"https://github.com/o/r/compare/{'a' * 40}...{'b' * 40}",
         "branch": "suggestion/7-Rita-ST", "branch_url": "https://github.com/o/r/tree/suggestion/7-Rita-ST"}
