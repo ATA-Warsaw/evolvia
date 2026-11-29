@@ -581,3 +581,18 @@ def test_version_screenshots(monkeypatch):
     assert V1 not in [m["id"] for m in plain.get("/api/worker/thumbs/missing?limit=50", headers=W).json()]
     boss = client_as("boss", monkeypatch)
     assert f'src="/thumbs/{V0}.png"' in boss.get(f"/g/{GAME}").text
+
+
+def test_github_links(monkeypatch):
+    assert server.code_links("o/r", {"id": "g-1", "sha": "b" * 40, "suggestion_id": 7, "credited_login": "Rita-ST"}, "a" * 40, {}) == {
+        "code": f"https://github.com/o/r/tree/{'b' * 40}", "changes": f"https://github.com/o/r/compare/{'a' * 40}...{'b' * 40}",
+        "branch": "suggestion/7-Rita-ST", "branch_url": "https://github.com/o/r/tree/suggestion/7-Rita-ST"}
+    assert server.code_links("o/r", {"id": "g-2", "sha": "c" * 40, "suggestion_id": 9, "credited_login": "x"}, "a" * 40,
+                             {"g-2": 3})["branch"] == "merge/3"                       # a merge idea's branch is merge/<id>
+    first = server.code_links("o/r", {"id": "g-0", "sha": "d" * 40, "suggestion_id": None, "credited_login": None}, None, {})
+    assert first["branch"] is None and first["changes"].endswith(f"/commit/{'d' * 40}")
+    boss = client_as("boss", monkeypatch)
+    tree = boss.get(f"/g/{GAME}").text
+    assert "https://github.com/pbrudny/evolvia-template" in tree and "/compare/" in tree
+    page = boss.get(f"/g/{GAME}/v/{V1}").text
+    assert "what this version changed" in page and f"/compare/{V0[-7:] * 6}...{V1[-7:] * 6}" in page

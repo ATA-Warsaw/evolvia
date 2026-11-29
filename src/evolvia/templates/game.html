@@ -52,6 +52,12 @@
         {% if v.credited_login %}idea by <a href="https://github.com/{{ v.credited_login }}">@{{ v.credited_login }}</a> · {% endif %}
         <a href="/g/{{ game.slug }}/tree?here={{ v.id }}">see it in the tree</a>
       </div>
+      <div class="code-links muted">
+        On GitHub: <a href="{{ links.changes }}" target="_blank" rel="noopener">what this version changed</a>
+        · <a href="{{ links.code }}" target="_blank" rel="noopener">code</a>
+        {% if links.branch %}· branch <a href="{{ links.branch_url }}" target="_blank" rel="noopener"><code>{{ links.branch }}</code></a>{% endif %}
+        · repo <a href="https://github.com/{{ game.repo }}" target="_blank" rel="noopener"><code>{{ game.repo }}</code></a>
+      </div>
     </div>
     {% if frame_src %}
     <iframe id="game" src="{{ frame_src }}" sandbox="allow-scripts" title="{{ game.name }}: {{ label }}"

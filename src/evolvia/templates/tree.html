@@ -17,6 +17,8 @@
     <div class="vfoot">
       <span class="muted">{% if n.credited_login %}idea by <a href="https://github.com/{{ n.credited_login }}">@{{ n.credited_login }}</a> · {% endif %}{{ n.players }} player{{ '' if n.players == 1 else 's' }} · {{ n.finishers }} reached a milestone</span>
       <span class="actions">
+        <a class="small" href="{{ n.links.changes }}" target="_blank" rel="noopener" title="What this version changed, on GitHub">changes</a>
+        {% if n.links.branch %}<a class="small" href="{{ n.links.branch_url }}" target="_blank" rel="noopener" title="Branch {{ n.links.branch }} on GitHub">branch</a>{% endif %}
         <a class="button small" href="/g/{{ game.slug }}/v/{{ n.id }}">Play ▶</a>
         {% if is_admin and n.id != game.main_version %}<form method="post" action="/g/{{ game.slug }}/v/{{ n.id }}/promote"><button class="small link">Make main</button></form>{% endif %}
       </span>
@@ -29,6 +31,7 @@
 <div class="game-head">
   <h1>{{ game.name }}</h1>
   <p class="lead">This game has <strong>{{ count }} version{{ '' if count == 1 else 's' }}</strong>, grown by its players. Every built idea is a new branch, and every branch stays playable.</p>
+  <p class="muted">Code: <a href="https://github.com/{{ game.repo }}" target="_blank" rel="noopener"><code>github.com/{{ game.repo }}</code></a> — every branch below is a git branch there, and every version a commit.</p>
   <ol class="howto">
     <li><strong>Pick a branch</strong> and press <em>Play</em>. New here? Start with the one marked <span class="pill">main</span>.</li>
     <li><strong>Grow it:</strong> reach a milestone, then suggest a change. It is built on top of that exact version.</li>

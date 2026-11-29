@@ -261,6 +261,8 @@ def game_version(request: Request, slug: str, vid: str):
         children = [{"id": x["id"], "label": label[x["id"]], "credited_login": x["credited_login"],
                      "thumb": has_thumb(x["id"])} for x in versions if x["parent"] == vid]
         others = [{"id": x["id"], "label": label[x["id"]], "thumb": has_thumb(x["id"])} for x in versions if x["id"] != vid]
+        links = code_links(game["repo"], v, by_id[v["parent"]]["sha"] if v["parent"] in by_id else None,
+                           merges_by_version(conn, slug))
         mine_here = lambda x: x["base_version"] == vid or vid in merge_list(x)  # noqa: E731
         can = eligible(conn, login, vid)
         left = suggestions_left(conn, login) if login else 0
@@ -274,7 +276,7 @@ def game_version(request: Request, slug: str, vid: str):
         request, "game.html", game=game, v=v, milestones=json.loads(v["milestones"]), mine=mine,
         ideas_here=[x for x in suggestions if mine_here(x)], ideas_elsewhere=[x for x in suggestions if not mine_here(x)],
         builds_here=[b for b in builds if mine_here(b)], builds_elsewhere=[b for b in builds if not mine_here(b)],
-        builds=builds, path=path, children=children, others=others, label=label.get(vid, vid),
+        builds=builds, path=path, children=children, others=others, label=label.get(vid, vid), links=links,
         versions=versions, eligible=can, left=left, per_day=per_day, proto=proto,
         auto_votes=AUTO_BUILD_MIN_VOTES, play_origin=PLAY_URL,
         frame_src=f"{PLAY_URL}/v/{vid}/index.html?t={TICKETS.dumps(vid)}" if login else None,
@@ -349,6 +351,25 @@ def short_label(changelog: str | None, parent: str | None, vid: str) -> str:
     return text if len(text) <= 48 else text[:46].rsplit(" ", 1)[0] + "…"
 
 
+def code_links(repo: str, v, parent_sha: str | None, merge_of: dict[str, int]) -> dict:
+    """GitHub links for a version: the code at its commit, what it changed against its parent, and its branch
+    (named the way the worker names them: suggestion/<id>-<login>, merge/<id>)."""
+    gh = f"https://github.com/{repo}"
+    branch = None
+    if v["id"] in merge_of:
+        branch = f"merge/{merge_of[v['id']]}"
+    elif v["suggestion_id"] and v["credited_login"]:
+        branch = f"suggestion/{v['suggestion_id']}-{re.sub(r'[^A-Za-z0-9-]', '', v['credited_login'])[:30]}"
+    return {"code": f"{gh}/tree/{v['sha']}",
+            "changes": f"{gh}/compare/{parent_sha}...{v['sha']}" if parent_sha else f"{gh}/commit/{v['sha']}",
+            "branch": branch, "branch_url": f"{gh}/tree/{branch}" if branch else None}
+
+
+def merges_by_version(conn, slug: str) -> dict[str, int]:
+    return {r["result_version"]: r["id"] for r in conn.execute(
+        "SELECT id, result_version FROM merges WHERE game = ? AND result_version IS NOT NULL", (slug,))}
+
+
 def version_tree(conn, slug: str, main: str | None) -> list[dict]:
     """The game's versions as a tree (DESIGN.md §8.1): each node has its children, unique players and
     who reached a milestone. A version whose parent is unknown becomes a root. Oldest children first."""
@@ -360,6 +381,11 @@ def version_tree(conn, slug: str, main: str | None) -> list[dict]:
     nodes = {r["id"]: {**dict(r), "children": [], "on_main_line": False, "thumb": has_thumb(r["id"]),
                        "label": short_label(r["changelog"], r["parent"], r["id"]),
                        "merged_from": json.loads(r["merged_from"]) if r["merged_from"] else []} for r in rows}
+    repo = conn.execute("SELECT repo FROM games WHERE slug = ?", (slug,)).fetchone()["repo"]
+    merge_of = merges_by_version(conn, slug)
+    for n in nodes.values():
+        parent = nodes.get(n["parent"])
+        n["links"] = code_links(repo, n, parent["sha"] if parent else None, merge_of)
     roots = []
     for n in nodes.values():
         (nodes[n["parent"]]["children"] if n["parent"] in nodes else roots).append(n)

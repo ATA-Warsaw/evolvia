@@ -158,3 +158,5 @@ table.xp td.neg { color: #ef476f; }
 .card .thumb { max-width: none; }
 .pick-list label { padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
 .pick-list label:last-child { border-bottom: 0; }
+.code-links { flex-basis: 100%; font-size: 0.85rem; }
+.vfoot .actions a.small { font-size: 0.85rem; }
