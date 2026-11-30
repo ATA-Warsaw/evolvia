@@ -239,8 +239,8 @@ def coauthor(login: str) -> str:
 PROTOTYPE_NOTE = (
     "PROTOTYPE ROUND. This is not a change to an existing game: the player suggested a whole new game, and the repository "
     "holds the Evolvia template game. Turn it into a tiny first playable version of the idea: the core mechanic only, "
-    "simple shapes, 1-3 milestones that a player reaches in a few minutes (minSeconds 20 or more). Players will vote "
-    "for the best of three prototypes and then evolve the winner idea by idea, so small and fun beats complete. "
+    "simple shapes, 1-3 milestones that a player reaches in a few minutes (minSeconds 20 or more). If it works it becomes "
+    "a game, and players evolve it idea by idea, so small and fun beats complete. "
     "Replacing the template's rules, drawing, bot and tests is expected here.")
 
 

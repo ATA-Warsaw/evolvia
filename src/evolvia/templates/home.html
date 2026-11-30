@@ -7,7 +7,6 @@
 
 <section>
   <h2>Games</h2>
-  {% if games %}
   <div class="cards">
     {% for g in games %}
     <a class="card" href="/g/{{ g.slug }}">
@@ -17,10 +16,43 @@
       <span class="play">Explore its branches ▶</span>
     </a>
     {% endfor %}
+    {% for p in pitches %}
+    <div class="card pitch{% if p.status == 'closed' %} failed{% endif %}">
+      <div class="thumb slot" aria-hidden="true">{% if p.status == 'closed' %}✕{% else %}<span class="spin"></span>{% endif %}</div>
+      <h3>{{ p.game_name or ("A game where " ~ p.title) }}</h3>
+      {% if p.status == 'closed' %}
+      <p>Your game could not be built this time. {{ p.note }} You can propose again.</p>
+      {% else %}
+      <p>New game by <a href="/p/{{ p.opened_by }}">@{{ p.opened_by }}</a>. {{ p.build_note or "Waiting for the builder" }}.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <details class="card new-game" id="new-game"{% if not proposal.ok %} data-locked{% endif %}>
+      <summary>
+        <span class="thumb slot plus" aria-hidden="true">+</span>
+        <h3>Your own game</h3>
+        {% if proposal.ok %}
+        <p>Propose a new game. The AI builds it, and it appears here with your name on it.</p>
+        {% else %}
+        <p>{{ proposal.reason }}</p>
+        {% if me and proposal.xp < proposal.need %}
+        <span class="xpbar" role="img" aria-label="{{ proposal.xp }} of {{ proposal.need }} XP"><i style="width: {{ [100 * proposal.xp // proposal.need, 100] | min }}%"></i></span>
+        {% endif %}
+        {% endif %}
+      </summary>
+      {% if proposal.ok %}
+      <form method="post" action="/games/new" class="propose">
+        <label for="ng-title">A game where…</label>
+        <input id="ng-title" name="title" required minlength="5" maxlength="140" placeholder="you herd sheep through a thunderstorm">
+        <label for="ng-body">Anything else the builder should know (optional)</label>
+        <textarea id="ng-body" name="body" maxlength="1000" rows="3" placeholder="How you win, what makes it fun"></textarea>
+        <button type="submit">Build my game</button>
+        <p class="muted small">A small first version is ready in a few minutes. If it passes the checks it becomes a game straight away, no vote needed. One new game per week.</p>
+      </form>
+      {% endif %}
+    </details>
   </div>
-  {% else %}
-  <p class="muted">No games yet. The first one is coming soon.</p>
-  {% endif %}
+  {% if not games %}<p class="muted">No games yet. The first one is coming soon.</p>{% endif %}
 </section>
 
 <section class="steps">
@@ -30,6 +62,7 @@
     <li><strong>Reach a milestone.</strong> That lets you grow that exact version with a "What if…?" idea, or merge it with another branch.</li>
     <li><strong>Suggest and vote.</strong> One idea per day. Vote for the ideas of others who played.</li>
     <li><strong>Watch it evolve.</strong> The top idea is built by AI, checked by automatic tests and a review, and released as a new version with your name on it.</li>
+    <li><strong>Make your own game.</strong> Every milestone and idea earns XP. At {{ proposal.need }} XP the <strong>+</strong> next to the games unlocks: describe a new game and the AI builds it.</li>
   </ol>
 </section>
 {% endblock %}

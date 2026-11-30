@@ -160,3 +160,22 @@ table.xp td.neg { color: #ef476f; }
 .pick-list label:last-child { border-bottom: 0; }
 .code-links { flex-basis: 100%; font-size: 0.85rem; }
 .vfoot .actions a.small { font-size: 0.85rem; }
+
+/* the "+" card: propose a new game (unlocked by XP), and pitches being built */
+.thumb.slot { display: grid; place-items: center; aspect-ratio: 16 / 9; width: 100%; border: 1px dashed var(--line); border-radius: 8px; background: var(--bg); color: var(--muted); font: 300 3.2rem/1 var(--display); }
+.new-game summary { list-style: none; cursor: pointer; display: grid; gap: 0.3rem; }
+.new-game summary::-webkit-details-marker { display: none; }
+.new-game .plus { color: var(--accent); border-color: var(--accent); transition: background 0.15s; }
+.new-game summary:hover .plus, .new-game[open] .plus { background: rgba(6, 214, 160, 0.08); }
+.new-game[data-locked] summary { cursor: default; }
+.new-game[data-locked] .plus { color: var(--muted); border-color: var(--line); opacity: 0.6; }
+.new-game summary p { color: var(--muted); margin: 0; }
+.new-game form { margin-top: 0.4rem; }
+.new-game .small { font-size: 0.8rem; margin: 0.5rem 0 0; }
+.xpbar { display: block; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 0.3rem; }
+.xpbar i { display: block; height: 100%; background: var(--warm); }
+.pitch .slot { font-size: 2rem; }
+.pitch.failed .slot { color: #f87171; }
+.spin { width: 2rem; height: 2rem; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

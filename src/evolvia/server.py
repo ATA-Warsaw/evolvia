@@ -268,7 +268,27 @@ def home(request: Request):
             "FROM games g WHERE g.kind = 'game' ORDER BY g.created_at")]
         rounds.advance(conn)
         current = rounds.active(conn)
-    return page(request, "home.html", games=games, current=current)
+        login = me(request)
+        proposal = rounds.proposal_status(conn, login, is_admin(login))
+        pitches = rounds.pitches(conn, login)
+    return page(request, "home.html", games=games, current=current, proposal=proposal, pitches=pitches)
+
+
+@app.post("/games/new")
+def game_propose(request: Request, title: str = Form(...), body: str = Form("")):
+    """The "+" on the home page: a player with enough XP proposes a new game. No vote: the builder makes it."""
+    login = need_login(request)
+    title, body = " ".join(title.split())[:140], body.strip()[:1000]
+    title = re.sub(r"^\s*a\s+game\s+where\s+", "", title, flags=re.IGNORECASE)
+    if len(title) < 5:
+        raise HTTPException(400, "Describe your game in at least a few words")
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        status = rounds.proposal_status(conn, login, is_admin(login))
+        if not status["ok"]:
+            raise HTTPException(403, status["reason"])
+        rounds.propose(conn, login, title, body)
+    return RedirectResponse("/#new-game", status_code=303)
 
 
 @app.get("/g/{slug}", response_class=HTMLResponse)
@@ -1005,7 +1025,7 @@ def rounds_index(request: Request):
         r = rounds.active(conn)
         if r:
             return RedirectResponse(f"/rounds/{r['id']}", status_code=302)
-        last = conn.execute("SELECT id FROM rounds ORDER BY id DESC LIMIT 1").fetchone()
+        last = conn.execute("SELECT id FROM rounds WHERE kind = 'round' ORDER BY id DESC LIMIT 1").fetchone()
     if last:
         return RedirectResponse(f"/rounds/{last['id']}", status_code=302)
     return page(request, "round.html", r=None, past=[], board=[], protos=[], can_open=can_open_round(request),
@@ -1023,7 +1043,7 @@ def round_page(request: Request, rid: int):
     with db.connect() as conn:
         rounds.advance(conn)
         r = round_row(conn, rid)
-        past = conn.execute("SELECT * FROM rounds ORDER BY id DESC LIMIT 20").fetchall()
+        past = conn.execute("SELECT * FROM rounds WHERE kind = 'round' ORDER BY id DESC LIMIT 20").fetchall()
         my_idea = conn.execute("SELECT * FROM ideas WHERE round = ? AND login = ?", (rid, login)).fetchone() if login else None
         my_vote = conn.execute("SELECT idea FROM proto_votes WHERE round = ? AND login = ?", (rid, login)).fetchone() if login else None
         board = rounds.board(conn, login)
@@ -1231,7 +1251,8 @@ async def round_game_result(request: Request, rid: int):
     with db.connect() as conn:
         conn.execute("UPDATE games SET main_version = ? WHERE slug = ?", (vid, r["game"]))
         conn.execute("UPDATE rounds SET status = 'closed', note = '' WHERE id = ?", (rid,))
-        db.emit(conn, "GameCreated", "worker", game=r["game"], repo=repo, version=vid, round=rid, idea=w["id"], author=w["login"])
+        db.emit(conn, "GameCreated", "worker", game=r["game"], repo=repo, version=vid, round=rid, idea=w["id"], author=w["login"],
+                pitch=r["kind"] == "pitch")
     return {"ok": True, "version": vid}
 
 

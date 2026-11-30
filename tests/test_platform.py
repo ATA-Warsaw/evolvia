@@ -616,3 +616,73 @@ def test_github_links(monkeypatch):
     assert "https://github.com/pbrudny/evolvia-template" in tree and "/compare/" in tree
     page = boss.get(f"/g/{GAME}/v/{V1}").text
     assert "what this version changed" in page and f"/compare/{V0[-7:] * 6}...{V1[-7:] * 6}" in page
+
+
+def give_xp(login, points):
+    with db.connect() as conn:
+        xp.award(conn, login, points, "manual")
+
+
+def test_new_game_from_the_plus_card(monkeypatch):
+    """The "+" next to the games: unlocked by XP, no vote, the built prototype becomes a game."""
+    monkeypatch.setattr(server, "install", fake_install_into_db)
+    plain = TestClient(server.app, base_url="http://platform.test")
+    with db.connect() as conn:   # earlier tests may have left work for the worker
+        conn.execute("UPDATE suggestions SET status = 'live' WHERE status IN ('open', 'accepted', 'building')")
+        conn.execute("UPDATE ideas SET status = 'won' WHERE status IN ('queued', 'building')")
+        conn.execute("UPDATE rounds SET status = 'closed' WHERE status != 'closed'")
+    assert "Collect 100 XP" in plain.get("/").text or "Sign in, play the games" in plain.get("/").text
+
+    nia = client_as("nia", monkeypatch)
+    give_xp("nia", 60)
+    home = nia.get("/").text
+    assert "Collect 100 XP in the games to unlock this. You have 60." in home and 'action="/games/new"' not in home
+    assert nia.post("/games/new", data={"title": "you herd sheep"}, follow_redirects=False).status_code == 403
+
+    give_xp("nia", 40)
+    assert 'action="/games/new"' in nia.get("/").text
+    assert nia.post("/games/new", data={"title": "hi"}, follow_redirects=False).status_code == 400
+    r = nia.post("/games/new", data={"title": "A game where you herd sheep through a thunderstorm"}, follow_redirects=False)
+    assert r.status_code == 303
+    with db.connect() as conn:
+        i = conn.execute("SELECT * FROM ideas WHERE login = 'nia'").fetchone()
+        rid = i["proto_round"]
+        assert i["title"] == "you herd sheep through a thunderstorm" and i["status"] == "queued"
+        assert server.round_row(conn, rid)["kind"] == "pitch"
+    home = plain.get("/").text
+    assert "you herd sheep through a thunderstorm" in home and "@nia" in home
+    assert nia.post("/games/new", data={"title": "a second game at once"}, follow_redirects=False).status_code == 403
+
+    job = plain.post("/api/worker/next", headers=W).json()["job"]
+    assert job["kind"] == "prototype" and job["idea"] == i["id"]
+    plain.post(job["result"], headers=W, json={"status": "done", "sha": "5" * 40, "changelog": "Sheep!", "name": "Storm Shepherd"})
+    with db.connect() as conn:
+        r = server.round_row(conn, rid)
+        assert (r["status"], r["game"]) == ("creating", "storm-shepherd")   # no voting phase
+    job = plain.post("/api/worker/next", headers=W).json()["job"]
+    assert job["kind"] == "create_game" and job["slug"] == "storm-shepherd"
+    plain.post(job["result"], headers=W, json={"status": "done", "repo": "pbrudny/evolvia-storm-shepherd", "sha": "5" * 40})
+    home = plain.get("/").text
+    assert "Storm Shepherd" in home and "proto-" not in home
+    assert any(h["reason"] == "prototype" and h["points"] == 50 for h in xp_history("nia"))
+    assert "One new game per week" in nia.get("/").text   # the next one in a week
+
+    # a failed pitch is shown to its author, closes without a vote, and does not count towards the week
+    give_xp("oli", 120)
+    oli = client_as("oli", monkeypatch)
+    oli.post("/games/new", data={"title": "you juggle planets"}, follow_redirects=False)
+    job = plain.post("/api/worker/next", headers=W).json()["job"]
+    plain.post(job["result"], headers=W, json={"status": "failed", "reason": "gates kept failing"})
+    with db.connect() as conn:
+        r = conn.execute("SELECT * FROM rounds WHERE opened_by = 'oli' AND kind = 'pitch'").fetchone()
+        assert r["status"] == "closed" and "gates kept failing" in r["note"]
+        assert conn.execute("SELECT status FROM ideas WHERE login = 'oli'").fetchone()["status"] == "failed"   # not on the board
+    assert "could not be built" in oli.get("/").text and 'action="/games/new"' in oli.get("/").text
+
+    msgs = [notify_render(e) for e in plain.get("/api/events").json() if e["type"] in ("GameProposed", "GameCreated")]
+    assert any(m and "unlocked a new game" in m[0] for m in msgs) and any(m and "is a new game* by @nia" in m[0] for m in msgs)
+
+
+def notify_render(e):
+    from evolvia import notify
+    return notify.render(e, {})

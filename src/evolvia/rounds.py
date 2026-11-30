@@ -10,6 +10,10 @@ worker poll calls:
     closed       the winner is a game (`game` is set), or nothing could be built
 
 The idea board is shared by all rounds: ideas that don't win stay open and can win a later round.
+
+A "pitch" (rounds.kind = 'pitch') is the "+" on the home page: a player with NEW_GAME_XP lifetime XP proposes a new
+game on their own. It skips the idea board and the vote: prototyping -> creating -> closed, so a pitch that builds
+becomes a game.
 """
 
 import os
@@ -23,6 +27,8 @@ GAMES_OWNER = os.environ.get("GAMES_OWNER", "pbrudny")
 TOP = 3
 PROTOTYPE_WIN = 50
 ACTIVE = ("ideas", "prototyping", "voting", "creating", "publishing")
+NEW_GAME_XP = 100     # lifetime XP needed to propose a new game (the "+" on the home page)
+NEW_GAME_DAYS = 7     # one new game per player per week (failed attempts don't count)
 
 # An idea's votes: weighted (a Curator's vote counts double).
 IDEA_VOTES = "(SELECT COALESCE(SUM(weight), 0) FROM idea_votes WHERE idea = i.id)"
@@ -37,7 +43,53 @@ def later(hours: float) -> str:
 
 
 def active(conn):
-    return conn.execute(f"SELECT * FROM rounds WHERE status IN {ACTIVE} ORDER BY id DESC LIMIT 1").fetchone()
+    """The running idea round (pitches run alongside it and are not rounds for the players)."""
+    return conn.execute(f"SELECT * FROM rounds WHERE status IN {ACTIVE} AND kind = 'round' ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def proposal_status(conn, login: str | None, admin: bool) -> dict:
+    """May this player propose a new game now? {"ok", "reason", "xp", "need"}."""
+    out = {"ok": False, "reason": "", "xp": 0, "need": NEW_GAME_XP}
+    if not login:
+        out["reason"] = f"Sign in, play the games and collect {NEW_GAME_XP} XP to propose a game of your own."
+        return out
+    out["xp"] = xp.totals(conn, login)["lifetime"]
+    if not admin and out["xp"] < NEW_GAME_XP:
+        out["reason"] = f"Collect {NEW_GAME_XP} XP in the games to unlock this. You have {out['xp']}."
+    elif conn.execute(f"SELECT 1 FROM rounds WHERE kind = 'pitch' AND opened_by = ? AND status IN {ACTIVE}", (login,)).fetchone():
+        out["reason"] = "Your new game is being built. You can propose the next one when it is done."
+    else:
+        last = conn.execute("SELECT created_at FROM rounds WHERE kind = 'pitch' AND opened_by = ? AND winner IS NOT NULL "
+                            "ORDER BY id DESC LIMIT 1", (login,)).fetchone()
+        free = parse(last["created_at"]) + timedelta(days=NEW_GAME_DAYS) if last else None
+        if not admin and free and free > datetime.now(UTC):
+            out["reason"] = f"One new game per week. You can propose the next one on {free:%d %b}."
+        else:
+            out["ok"] = True
+    return out
+
+
+def propose(conn, login: str, title: str, body: str = "") -> int:
+    """Start a pitch: the idea goes straight to the builder, no vote."""
+    now = db.now()
+    rid = conn.execute("INSERT INTO rounds (title, status, opened_by, ideas_end, vote_hours, kind, created_at) "
+                       "VALUES (?, 'prototyping', ?, ?, 0, 'pitch', ?)", (title, login, now, now)).lastrowid
+    iid = conn.execute("INSERT INTO ideas (round, login, title, body, status, proto_round, build_note, created_at, updated_at) "
+                       "VALUES (?, ?, ?, ?, 'queued', ?, 'Waiting for the builder', ?, ?)",
+                       (rid, login, title, body, rid, now, now)).lastrowid
+    db.emit(conn, "GameProposed", login, round=rid, idea=iid, title=title)
+    db.emit(conn, "PrototypeRequested", "system", round=rid, idea=iid, title=title, author=login)
+    return rid
+
+
+def pitches(conn, login: str | None = None):
+    """New games being made from pitches, plus the viewer's own pitches that failed in the last week."""
+    week = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
+    return conn.execute(
+        f"SELECT r.id, r.status, r.opened_by, r.note, i.title, i.status AS idea_status, i.build_note, i.game_name "
+        f"FROM rounds r JOIN ideas i ON i.proto_round = r.id WHERE r.kind = 'pitch' "
+        f"AND (r.status IN {ACTIVE} OR (r.status = 'closed' AND r.winner IS NULL AND r.opened_by = ? AND r.created_at > ?)) "
+        f"ORDER BY r.id", (login or "", week)).fetchall()
 
 
 def can_open(conn, login: str | None, admin: bool) -> bool:
@@ -100,11 +152,16 @@ def close_voting(conn, r) -> None:
     """End the prototype vote: the most-voted prototype wins (ties: the older idea). The rest go back to the board."""
     built = [p for p in prototypes(conn, r["id"]) if p["status"] == "built"]
     winner = max(built, key=lambda p: (p["proto_votes"], -p["id"])) if built else None
+    pitch = r["kind"] == "pitch"
     for p in prototypes(conn, r["id"]):
-        if p["status"] in ("built", "failed") and (not winner or p["id"] != winner["id"]):
+        if not pitch and p["status"] in ("built", "failed") and (not winner or p["id"] != winner["id"]):
             conn.execute("UPDATE ideas SET status = 'open', updated_at = ? WHERE id = ?", (db.now(), p["id"]))
     if not winner:
-        conn.execute("UPDATE rounds SET status = 'closed', note = 'No prototype could be built.' WHERE id = ?", (r["id"],))
+        note = "No prototype could be built."
+        if pitch:
+            why = conn.execute("SELECT build_note FROM ideas WHERE proto_round = ?", (r["id"],)).fetchone()
+            note = f"The builder could not make it: {why['build_note'] if why else ''}".strip()[:300]
+        conn.execute("UPDATE rounds SET status = 'closed', note = ? WHERE id = ?", (note, r["id"]))
         return
     slug = slug_for(conn, winner["game_name"] or winner["title"])
     conn.execute("UPDATE ideas SET status = 'won', updated_at = ? WHERE id = ?", (db.now(), winner["id"]))
@@ -115,10 +172,12 @@ def close_voting(conn, r) -> None:
 
 
 def advance(conn) -> None:
-    """Move the active round on when its time is up or its prototypes are done."""
-    r = active(conn)
-    if not r:
-        return
+    """Move the active round, and every running pitch, on when its time is up or its prototypes are done."""
+    for r in conn.execute(f"SELECT * FROM rounds WHERE status IN {ACTIVE} ORDER BY id").fetchall():
+        advance_one(conn, r)
+
+
+def advance_one(conn, r) -> None:
     now = datetime.now(UTC)
     if r["status"] == "ideas" and parse(r["ideas_end"]) <= now:
         close_ideas(conn, r)
@@ -126,7 +185,9 @@ def advance(conn) -> None:
         busy = conn.execute("SELECT COUNT(*) FROM ideas WHERE proto_round = ? AND status IN ('queued', 'building')",
                             (r["id"],)).fetchone()[0]
         if not busy:
-            if conn.execute("SELECT 1 FROM ideas WHERE proto_round = ? AND status = 'built'", (r["id"],)).fetchone():
+            if r["kind"] == "pitch":   # no vote: a built pitch becomes a game
+                close_voting(conn, r)
+            elif conn.execute("SELECT 1 FROM ideas WHERE proto_round = ? AND status = 'built'", (r["id"],)).fetchone():
                 conn.execute("UPDATE rounds SET status = 'voting', vote_end = ? WHERE id = ?", (later(r["vote_hours"]), r["id"]))
             else:
                 close_voting(conn, r)

@@ -164,6 +164,7 @@ MIGRATIONS = [
     ("suggestions", "merge_versions", "TEXT"),                      # merge ideas: JSON list of version ids, first = base
     ("merges", "suggestion", "INTEGER"),                            # the idea a merge was built for (players' merge ideas)
     ("versions", "retired_into", "TEXT"),                           # merged into this version: hidden, its page forwards there
+    ("rounds", "kind", "TEXT NOT NULL DEFAULT 'round'"),            # round | pitch (one player's new game, no voting)
 ]
 
 

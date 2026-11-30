@@ -113,6 +113,12 @@ def render(e: dict, names: dict) -> tuple[str, str | None, bool] | None:
                 f"{PLATFORM}/rounds/{d['round']}", None, False)
     if t == "PrototypeBuilt":
         return f":video_game: A prototype is ready to play: {PLATFORM}{d.get('url', '')}", None, False
+    if t == "GameProposed":
+        return (f":seedling: @{esc(actor)} unlocked a new game: *a game where {esc(d.get('title'))}*. "
+                f"The AI builder is making it: {PLATFORM}/#new-game", None, False)
+    if t == "GameCreated" and actor == "worker" and d.get("pitch"):
+        return (f":sparkles: *{esc(game)} is a new game* by @{esc(d.get('author'))}. Play it and suggest what comes next: "
+                f"{PLATFORM}/g/{d['game']}", None, False)
     if t == "GameCreated" and actor == "worker":
         return (f":trophy: *{esc(game)} won the round* (idea by @{esc(d.get('author'))}) and is now a game: "
                 f"{PLATFORM}/g/{d['game']}", None, False)
