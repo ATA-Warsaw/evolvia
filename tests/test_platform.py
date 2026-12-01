@@ -664,6 +664,7 @@ def test_new_game_from_the_plus_card(monkeypatch):
     plain.post(job["result"], headers=W, json={"status": "done", "repo": "pbrudny/evolvia-storm-shepherd", "sha": "5" * 40})
     home = plain.get("/").text
     assert "Storm Shepherd" in home and "proto-" not in home
+    assert "A game where you herd sheep through a thunderstorm." in home   # the card's short description
     assert any(h["reason"] == "prototype" and h["points"] == 50 for h in xp_history("nia"))
     assert "One new game per week" in nia.get("/").text   # the next one in a week
 
@@ -681,6 +682,19 @@ def test_new_game_from_the_plus_card(monkeypatch):
 
     msgs = [notify_render(e) for e in plain.get("/api/events").json() if e["type"] in ("GameProposed", "GameCreated")]
     assert any(m and "unlocked a new game" in m[0] for m in msgs) and any(m and "is a new game* by @nia" in m[0] for m in msgs)
+
+
+def test_admin_sets_a_game_description(monkeypatch, capsys):
+    from evolvia import admin
+    with db.connect() as conn:
+        conn.execute("INSERT INTO games (slug, name, repo, created_at) VALUES ('dune', 'Dune Run', 'x/y', ?)", (db.now(),))
+    monkeypatch.setattr("sys.argv", ["evolvia-admin", "set-description", "--game", "dune", "--description", "  Run across dunes.  "])
+    admin.main()
+    with db.connect() as conn:
+        assert conn.execute("SELECT description FROM games WHERE slug = 'dune'").fetchone()["description"] == "Run across dunes."
+    monkeypatch.setattr("sys.argv", ["evolvia-admin", "set-description", "--game", "nope", "--description", "x"])
+    with pytest.raises(SystemExit):
+        admin.main()
 
 
 def notify_render(e):

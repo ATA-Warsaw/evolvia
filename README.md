@@ -45,7 +45,8 @@ DATA_DIR=./data uv run uvicorn evolvia.server:app --port 8000
 Admin (on the server: `docker exec <container> evolvia-admin ...`):
 
 ```bash
-evolvia-admin add-game --game spark-run --name "Spark Run" --repo pbrudny/evolvia-template
+evolvia-admin add-game --game spark-run --name "Spark Run" --repo pbrudny/evolvia-template [--description "..."]
+evolvia-admin set-description --game spark-run --description "Grab every spark, dodge the drifters."   # home page card text
 evolvia-admin add-version --game spark-run --ref <branch|sha> --changelog "..." --credit <login> [--main]
 evolvia-admin set-main --game spark-run --version spark-run-abc1234
 evolvia-admin xp --login alice --points 10 --reason bug   # bug +10, prototype +50, rollback -20, manual

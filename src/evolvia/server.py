@@ -1149,6 +1149,12 @@ def idea_retry(request: Request, iid: int):
     return RedirectResponse(f"/rounds/{i['proto_round']}#prototypes", status_code=303)
 
 
+def game_description(title: str) -> str:
+    """A player-made game's card text: its idea, "A game where …"."""
+    title = " ".join(str(title or "").split()).rstrip(".")
+    return f"A game where {title}."[:300] if title else ""
+
+
 def round_job(conn) -> dict | None:
     """Worker jobs from rounds: create the winner's repo first, then build queued prototypes."""
     r = conn.execute("SELECT * FROM rounds WHERE status = 'creating' ORDER BY id LIMIT 1").fetchone()
@@ -1239,8 +1245,9 @@ async def round_game_result(request: Request, rid: int):
                          (f"Creating the repository failed, will retry: {body.get('reason', '')}"[:300], rid))
             return {"ok": True}
         repo = str(body.get("repo", ""))
-        conn.execute("INSERT OR IGNORE INTO games (slug, name, repo, kind, round, created_at) VALUES (?, ?, ?, 'game', ?, ?)",
-                     (r["game"], w["game_name"] or w["title"], repo, rid, db.now()))
+        conn.execute("INSERT OR IGNORE INTO games (slug, name, repo, kind, round, description, created_at) "
+                     "VALUES (?, ?, ?, 'game', ?, ?, ?)",
+                     (r["game"], w["game_name"] or w["title"], repo, rid, game_description(w["title"]), db.now()))
     try:
         vid = install(r["game"], repo, str(body.get("sha", "")), changelog="Version 0: the winning prototype",
                       credited_login=w["login"], actor="worker")

@@ -33,6 +33,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem; color: var(--fg); text-decoration: none; display: grid; gap: 0.3rem; }
 .card:hover { border-color: var(--accent); }
 .card p { color: var(--muted); margin: 0; }
+.card p.desc { color: var(--fg); line-height: 1.45; }
 .play { color: var(--accent); font-weight: 600; }
 .steps ol { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.4rem; max-width: 46rem; }
 

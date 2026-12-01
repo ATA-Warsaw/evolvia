@@ -1,6 +1,7 @@
 """Admin commands (run on the server, e.g. `docker exec <container> evolvia-admin ...`).
 
-  evolvia-admin add-game --game spark-run --name "Spark Run" --repo pbrudny/evolvia-template [--ref main]
+  evolvia-admin add-game --game spark-run --name "Spark Run" --repo pbrudny/evolvia-template [--ref main] [--description "..."]
+  evolvia-admin set-description --game spark-run --description "Collect every spark, dodge the drifters."
   evolvia-admin add-version --game spark-run --ref <branch|sha> [--parent <version>] [--changelog "..."] [--credit <login>] [--main]
   evolvia-admin set-main --game spark-run --version spark-run-abc1234
   evolvia-admin xp --login alice --points 10 --reason bug [--game spark-run] [--version spark-run-abc1234]
@@ -22,6 +23,7 @@ def main() -> None:
     a.add_argument("--name", required=True)
     a.add_argument("--repo", required=True)
     a.add_argument("--ref", default="main")
+    a.add_argument("--description", default="")
     v = sub.add_parser("add-version")
     v.add_argument("--game", required=True)
     v.add_argument("--ref", required=True)
@@ -35,6 +37,9 @@ def main() -> None:
     r = sub.add_parser("set-repo")
     r.add_argument("--game", required=True)
     r.add_argument("--repo", required=True)
+    d = sub.add_parser("set-description", help="the short text on the game's home page card")
+    d.add_argument("--game", required=True)
+    d.add_argument("--description", required=True)
     sg = sub.add_parser("add-suggestion", help="for testing the build pipeline")
     sg.add_argument("--game", required=True)
     sg.add_argument("--login", required=True)
@@ -54,8 +59,8 @@ def main() -> None:
 
     if args.cmd == "add-game":
         with db.connect() as conn:
-            conn.execute("INSERT OR IGNORE INTO games (slug, name, repo, created_at) VALUES (?, ?, ?, ?)",
-                         (args.game, args.name, args.repo, db.now()))
+            conn.execute("INSERT OR IGNORE INTO games (slug, name, repo, description, created_at) VALUES (?, ?, ?, ?, ?)",
+                         (args.game, args.name, args.repo, args.description.strip()[:300], db.now()))
             db.emit(conn, "GameCreated", "admin", game=args.game, name=args.name, repo=args.repo)
         vid = install(args.game, args.repo, args.ref, changelog="Version 0", actor="admin")
         set_main(args.game, vid)
@@ -73,6 +78,12 @@ def main() -> None:
     elif args.cmd == "set-main":
         set_main(args.game, args.version)
         print(f"{args.game} main = {args.version}")
+    elif args.cmd == "set-description":
+        with db.connect() as conn:
+            if conn.execute("UPDATE games SET description = ? WHERE slug = ?",
+                            (args.description.strip()[:300], args.game)).rowcount == 0:
+                raise SystemExit(f"no game {args.game}")
+        print(f"{args.game} description set")
     elif args.cmd == "set-repo":
         with db.connect() as conn:
             conn.execute("UPDATE games SET repo = ? WHERE slug = ?", (args.repo, args.game))

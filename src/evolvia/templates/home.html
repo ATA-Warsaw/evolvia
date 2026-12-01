@@ -12,7 +12,8 @@
     <a class="card" href="/g/{{ g.slug }}">
       {% if g.thumb %}<img class="thumb" src="/thumbs/{{ g.main_version }}.png" alt="Screenshot of {{ g.name }}" loading="lazy" width="320" height="180">{% endif %}
       <h3>{{ g.name }}</h3>
-      <p>{{ g.versions }} version{{ '' if g.versions == 1 else 's' }} · {{ g.open_suggestions }} open idea{{ '' if g.open_suggestions == 1 else 's' }}</p>
+      {% if g.description %}<p class="desc">{{ g.description }}</p>{% endif %}
+      <p class="muted small">{{ g.versions }} version{{ '' if g.versions == 1 else 's' }} · {{ g.open_suggestions }} open idea{{ '' if g.open_suggestions == 1 else 's' }}</p>
       <span class="play">Explore its branches ▶</span>
     </a>
     {% endfor %}

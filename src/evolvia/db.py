@@ -165,6 +165,7 @@ MIGRATIONS = [
     ("merges", "suggestion", "INTEGER"),                            # the idea a merge was built for (players' merge ideas)
     ("versions", "retired_into", "TEXT"),                           # merged into this version: hidden, its page forwards there
     ("rounds", "kind", "TEXT NOT NULL DEFAULT 'round'"),            # round | pitch (one player's new game, no voting)
+    ("games", "description", "TEXT NOT NULL DEFAULT ''"),           # one or two sentences on the home page card
 ]
 
 
