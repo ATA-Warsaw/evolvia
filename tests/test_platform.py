@@ -36,6 +36,21 @@ def seed_game():
             (d / "game" / "main.js").write_text("console.log('hi')")
 
 
+@pytest.fixture(autouse=True)
+def default_settings():
+    """Guardrails changed in a test go back to their defaults afterwards."""
+    yield
+    with db.connect() as conn:
+        conn.execute("DELETE FROM settings")
+        conn.execute("DELETE FROM restrictions")
+
+
+def setting(key, value):
+    from evolvia import settings
+    with db.connect() as conn:
+        settings.set_(conn, key, value, "test")
+
+
 class FakeResp:
     def __init__(self, data):
         self.data = data
@@ -214,7 +229,7 @@ def test_worker_can_reject_with_a_reason(monkeypatch):
 
 
 def test_claude_picks_the_top_voted_idea(monkeypatch):
-    monkeypatch.setattr(server, "AUTO_BUILD_MIN_VOTES", 2)
+    setting("auto_build_min_votes", 2)
     with db.connect() as conn:
         conn.execute("UPDATE suggestions SET status = 'live' WHERE status IN ('open', 'accepted', 'building')")
         low = conn.execute("INSERT INTO suggestions (game, base_version, login, title, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -230,7 +245,7 @@ def test_claude_picks_the_top_voted_idea(monkeypatch):
     assert plain.post("/api/worker/next", headers=W).json() == {"job": None}   # the 1-vote idea waits
     ev = [e for e in plain.get("/api/events").json() if e["type"] == "SuggestionAccepted"][-1]
     assert ev["actor"] == "claude" and ev["data"]["suggestion"] == top
-    monkeypatch.setattr(server, "AUTO_BUILDS_PER_DAY", 1)                       # daily limit per game
+    setting("auto_builds_per_day", 1)                                           # daily limit per game
     with db.connect() as conn:
         conn.execute("INSERT INTO votes (suggestion, login, created_at) VALUES (?, 'x2', ?)", (low, db.now()))
     assert plain.post("/api/worker/next", headers=W).json() == {"job": None}
@@ -666,7 +681,7 @@ def test_new_game_from_the_plus_card(monkeypatch):
     assert "Storm Shepherd" in home and "proto-" not in home
     assert "A game where you herd sheep through a thunderstorm." in home   # the card's short description
     assert any(h["reason"] == "prototype" and h["points"] == 50 for h in xp_history("nia"))
-    assert "One new game per week" in nia.get("/").text   # the next one in a week
+    assert "One new game every 7 days" in nia.get("/").text   # the next one in a week
 
     # a failed pitch is shown to its author, closes without a vote, and does not count towards the week
     give_xp("oli", 120)
@@ -700,3 +715,133 @@ def test_admin_sets_a_game_description(monkeypatch, capsys):
 def notify_render(e):
     from evolvia import notify
     return notify.render(e, {})
+
+
+# ---------- admin dashboard and guardrails ----------
+
+def reach_milestone(c, vid=V0):
+    s = c.post("/api/sessions", json={"version": vid, "seed": 1}).json()["session"]
+    age_session(s, 60)
+    c.post(f"/api/sessions/{s}/milestone", json={"id": "level3"})
+
+
+def save_guardrails(boss, **changes):
+    """Submit the whole guardrails form like the browser does (an unticked box is simply missing)."""
+    from evolvia import settings
+    with db.connect() as conn:
+        current = {k: v["value"] for k, v in settings.all_(conn).items()}
+    current.update(changes)
+    form = {k: ("on" if v is True else str(v)) for k, v in current.items() if v is not False}
+    assert boss.post("/admin/settings", data=form, follow_redirects=False).status_code == 303
+
+
+def test_admin_dashboard_is_for_admins_and_shows_activity(monkeypatch):
+    plain = TestClient(server.app, base_url="http://platform.test")
+    assert plain.get("/admin").status_code == 401
+    alice = client_as("alice", monkeypatch)
+    assert alice.get("/admin").status_code == 403 and alice.get("/admin/p/alice").status_code == 403
+    assert 'href="/admin"' not in alice.get("/").text
+    boss = client_as("boss", monkeypatch)
+    page = boss.get("/admin").text
+    assert 'href="/admin"' in page and "Guardrails" in page and "/admin/p/alice" in page and "Last 14 days" in page
+    page = boss.get("/admin/p/alice").text
+    assert "Everything @alice did" in page and "SessionStarted" in page and "sparks moved slowly" in page
+    assert "MilestoneReached" in boss.get("/admin?type=MilestoneReached&who=alice").text
+    assert boss.get("/admin/p/nobody-here").status_code == 404
+
+
+def test_guardrails_limit_ideas_and_are_logged_privately(monkeypatch):
+    boss, gwen = client_as("boss", monkeypatch), client_as("gwen", monkeypatch)
+    reach_milestone(gwen)
+    suggest = lambda t: gwen.post(f"/g/{GAME}/v/{V0}/suggest", data={"title": t}, follow_redirects=False)  # noqa: E731
+
+    save_guardrails(boss, ideas_paused=True)
+    assert suggest("the sparks glowed brighter").status_code == 403
+    assert "New ideas are paused" in gwen.get(f"/g/{GAME}/v/{V0}").text
+    save_guardrails(boss, ideas_paused=False, blocked_words="casino, slot machine")
+    assert suggest("a Casino level appeared").status_code == 400
+    assert suggest("a slot machine gave lives").status_code == 400
+    assert suggest("the casinoesque lights").status_code == 303            # whole words only
+
+    with db.connect() as conn:
+        for t in ("one", "two"):
+            conn.execute("INSERT INTO suggestions (game, base_version, login, title, created_at) VALUES (?, ?, 'gwen', ?, ?)",
+                         (GAME, V0, f"old idea {t}", "2020-01-01T00:00:00+00:00"))
+    save_guardrails(boss, open_ideas_max=3)
+    assert "3 ideas waiting for votes" in gwen.get(f"/g/{GAME}/v/{V0}").text
+
+    public = [e["type"] for e in TestClient(server.app, base_url="http://platform.test").get("/api/events?limit=1000").json()]
+    assert not any(t.startswith("Admin") for t in public)
+    with db.connect() as conn:
+        types = {r["type"] for r in conn.execute("SELECT type FROM events WHERE type LIKE 'Admin%'")}
+        assert {"AdminSettingChanged", "AdminIdeaBlocked"} <= types
+        conn.execute("UPDATE suggestions SET status = 'rejected' WHERE login = 'gwen'")
+
+
+def test_mute_and_ban_a_player(monkeypatch):
+    boss, hugo = client_as("boss", monkeypatch), client_as("hugo", monkeypatch)
+    reach_milestone(hugo)
+    with db.connect() as conn:
+        sid = conn.execute("INSERT INTO suggestions (game, base_version, login, title, created_at) VALUES (?, ?, 'boss', ?, ?)",
+                           (GAME, V0, "a vote target", db.now())).lastrowid
+    assert boss.post("/admin/players/hugo/restrict", data={"level": "muted", "reason": "spam", "days": 7},
+                     follow_redirects=False).status_code == 303
+    assert hugo.post(f"/suggestions/{sid}/vote", follow_redirects=False).status_code == 403
+    r = hugo.post(f"/g/{GAME}/v/{V0}/suggest", data={"title": "more sparks please"}, follow_redirects=False)
+    assert r.status_code == 403
+    assert "Reason: spam" in hugo.get(f"/g/{GAME}/v/{V0}").text
+    assert hugo.post("/api/sessions", json={"version": V0, "seed": 2}).status_code == 200   # muted players still play
+    assert "muted" in boss.get("/admin/p/hugo").text
+
+    boss.post("/admin/players/hugo/restrict", data={"level": "banned", "reason": "", "days": 0})
+    assert hugo.post("/api/sessions", json={"version": V0, "seed": 2}).status_code == 401   # signed out
+    again = TestClient(server.app, base_url="http://platform.test")
+    r = again.get("/login", follow_redirects=False)
+    state = r.headers["location"].split("state=")[1]
+    assert again.get(f"/auth/callback?code=x&state={state}", follow_redirects=False).status_code == 403
+
+    boss.post("/admin/players/hugo/lift")
+    assert client_as("hugo", monkeypatch).post(f"/suggestions/{sid}/vote", follow_redirects=False).status_code == 303
+    assert boss.post("/admin/players/boss/restrict", data={"level": "banned"}).status_code == 400   # never an admin
+    with db.connect() as conn:
+        conn.execute("UPDATE suggestions SET status = 'rejected' WHERE id = ?", (sid,))
+
+
+def test_sign_in_can_be_limited_to_the_class(monkeypatch):
+    boss = client_as("boss", monkeypatch)
+    save_guardrails(boss, sign_in="roster", allowed_logins="guest1")
+    c = TestClient(server.app, base_url="http://platform.test")
+    monkeypatch.setattr(server.httpx, "get", lambda *a, **k: FakeResp({"login": "stranger"}))
+    r = c.get("/login", follow_redirects=False)
+    state = r.headers["location"].split("state=")[1]
+    assert c.get(f"/auth/callback?code=x&state={state}", follow_redirects=False).status_code == 403
+    guest = client_as("guest1", monkeypatch)
+    assert guest.post("/api/sessions", json={"version": V0, "seed": 3}).status_code == 200
+    assert client_as("boss", monkeypatch).get("/admin").status_code == 200
+
+
+def test_builder_kill_switch_and_daily_limit(monkeypatch):
+    boss = client_as("boss", monkeypatch)
+    plain = TestClient(server.app, base_url="http://platform.test")
+    with db.connect() as conn:
+        sid = conn.execute("INSERT INTO suggestions (game, base_version, login, title, status, created_at) "
+                           "VALUES (?, ?, 'carol', 'held idea', 'accepted', ?)", (GAME, V0, db.now())).lastrowid
+    save_guardrails(boss, builds_paused=True)
+    assert plain.post("/api/worker/next", headers=W).json() == {"job": None, "held": "paused by the instructor"}
+    assert "on hold" in boss.get("/admin").text
+    save_guardrails(boss, builds_paused=False, builds_per_day=1)
+    with db.connect() as conn:
+        n = server.builds_today(conn)
+    save_guardrails(boss, builds_per_day=n + 1)
+    assert plain.post("/api/worker/next", headers=W).json()["job"]["suggestion"] == sid
+    assert plain.post("/api/worker/next", headers=W).json()["held"].startswith("daily limit")
+    with db.connect() as conn:
+        conn.execute("UPDATE suggestions SET status = 'rejected' WHERE id = ?", (sid,))
+
+
+def test_new_games_switch_and_limits(monkeypatch):
+    boss = client_as("boss", monkeypatch)
+    save_guardrails(boss, new_games=False)
+    assert "New games are paused" in TestClient(server.app, base_url="http://platform.test").get("/").text
+    save_guardrails(boss, new_games=True, new_game_xp=5)
+    assert "collect 5 XP" in TestClient(server.app, base_url="http://platform.test").get("/").text

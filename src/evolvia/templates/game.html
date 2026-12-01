@@ -113,6 +113,8 @@
     <p class="muted">Your idea is built on top of <strong>{{ label }}</strong>. It becomes a new branch; this version stays playable as it is.</p>
     {% if not me %}
       <p><a href="/login?next={{ request.url.path }}">Sign in</a> and reach a milestone in this version to suggest a change.</p>
+    {% elif idea_block %}
+      <p>{{ idea_block }}</p>
     {% elif not eligible %}
       <p id="locked">Reach a milestone in this version (or the one it grew from) to unlock this.</p>
     {% elif left <= 0 and not is_admin %}
@@ -145,7 +147,7 @@
           {% endfor %}
         </fieldset>
         {% if eligible or is_admin %}
-          {% if left > 0 or is_admin %}<button>Suggest this merge</button>{% else %}<p class="muted">No ideas left today for your level.</p>{% endif %}
+          {% if left > 0 or is_admin %}<button>Suggest this merge</button>{% else %}<p class="muted">{{ idea_block or "No ideas left today for your level." }}</p>{% endif %}
           {% if is_admin %}<button class="link" formaction="/g/{{ game.slug }}/merge">Merge now (admin)</button>{% endif %}
         {% else %}
           <p class="muted">Reach a milestone in this version to suggest a merge.</p>

@@ -27,7 +27,7 @@ from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import db, rounds, xp
+from . import db, rounds, settings, xp
 from .versions import install, version_dir
 
 CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
@@ -37,10 +37,8 @@ PLAY_URL = os.environ.get("PLAY_URL", "http://localhost:8000").rstrip("/")
 PLAY_HOST = urlsplit(PLAY_URL).netloc
 ADMINS = {a.strip().lower() for a in os.environ.get("ADMIN_LOGINS", "").split(",") if a.strip()}
 WORKER_TOKEN = os.environ.get("WORKER_TOKEN", "")
-# Claude picks ideas by itself: the top-voted open idea with at least AUTO_BUILD_MIN_VOTES votes, at most
-# AUTO_BUILDS_PER_DAY automatic builds per game. 0 votes = automatic picking off (admins accept by hand).
-AUTO_BUILD_MIN_VOTES = int(os.environ.get("AUTO_BUILD_MIN_VOTES", "2"))
-AUTO_BUILDS_PER_DAY = int(os.environ.get("AUTO_BUILDS_PER_DAY", "5"))
+# Claude picks ideas by itself: the top-voted open idea with at least auto_build_min_votes votes, at most
+# auto_builds_per_day automatic builds per game. Both are guardrails in settings.py, changed on /admin.
 SECRET = os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
 # Only signed-in players get a play link: the game page is opened with a short-lived signed ticket.
 TICKETS = URLSafeTimedSerializer(SECRET, salt="play-ticket")
@@ -131,7 +129,47 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 # ---------- helpers ----------
 
 def me(request: Request) -> str | None:
-    return request.session.get("login")
+    login = request.session.get("login")
+    if login and not is_admin(login):
+        with db.connect() as conn:
+            r = settings.restriction(conn, login)
+        if r and r["level"] == "banned":
+            request.session.clear()
+            return None
+    return login
+
+
+def idea_block(conn, login: str | None) -> str | None:
+    """Why this player cannot post an idea right now (guardrails from /admin), or None. Admins are never blocked."""
+    if not login or is_admin(login):
+        return None
+    r = settings.restriction(conn, login)
+    if r:
+        return "Your account can play, but not post ideas or vote right now." + (f" Reason: {r['reason']}" if r["reason"] else "")
+    if settings.get(conn, "ideas_paused"):
+        return "New ideas are paused for now. You can still play and vote."
+    cap = settings.get(conn, "open_ideas_max")
+    if cap:
+        n = conn.execute("SELECT COUNT(*) FROM suggestions WHERE login = ? AND status = 'open'", (login,)).fetchone()[0]
+        if n >= cap:
+            return f"You have {n} ideas waiting for votes. Post a new one when some of them are built or rejected."
+    return None
+
+
+def need_idea_ok(conn, login: str, *texts: str) -> None:
+    why = idea_block(conn, login)
+    if why:
+        raise HTTPException(403, why)
+    word = None if is_admin(login) else settings.blocked_word(conn, *texts)
+    if word:
+        db.emit(conn, "AdminIdeaBlocked", login, word=word, text=" ".join(texts)[:300])
+        conn.commit()   # keep the log entry: the HTTPException below would roll the transaction back
+        raise HTTPException(400, "This idea uses a word that is not allowed on Evolvia. Please rephrase it.")
+
+
+def need_vote_ok(conn, login: str) -> None:
+    if not is_admin(login) and settings.restriction(conn, login):
+        raise HTTPException(403, "Your account can play, but not post ideas or vote right now.")
 
 
 def need_login(request: Request) -> str:
@@ -240,7 +278,8 @@ def suggestions_left(conn, login: str) -> int:
     check is separate."""
     since = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="seconds")
     used = conn.execute("SELECT COUNT(*) FROM suggestions WHERE login = ? AND created_at >= ?", (login, since)).fetchone()[0]
-    return max(0, xp.totals(conn, login)["per_day"] - used)
+    per_day = min(xp.totals(conn, login)["per_day"], settings.get(conn, "ideas_per_day_max"))
+    return max(0, per_day - used)
 
 
 def page(request: Request, name: str, **ctx) -> HTMLResponse:
@@ -287,6 +326,7 @@ def game_propose(request: Request, title: str = Form(...), body: str = Form(""))
         status = rounds.proposal_status(conn, login, is_admin(login))
         if not status["ok"]:
             raise HTTPException(403, status["reason"])
+        need_idea_ok(conn, login, title, body)
         rounds.propose(conn, login, title, body)
     return RedirectResponse("/#new-game", status_code=303)
 
@@ -360,7 +400,10 @@ def game_version(request: Request, slug: str, vid: str):
         if game["kind"] == "prototype":
             proto = conn.execute("SELECT r.*, i.title AS idea_title, i.login AS idea_login FROM rounds r "
                                  "JOIN ideas i ON i.proto_game = ? WHERE r.id = ?", (slug, game["round"])).fetchone()
-        per_day = xp.totals(conn, login)["per_day"] if login else 0
+        per_day = min(xp.totals(conn, login)["per_day"], settings.get(conn, "ideas_per_day_max")) if login else 0
+        block, auto_votes = idea_block(conn, login), settings.get(conn, "auto_build_min_votes")
+        if block:
+            left = 0
     builds = [{**dict(b), "mv": merge_list(b)} for b in builds]
     return page(
         request, "game.html", game=game, v=v, milestones=json.loads(v["milestones"]), mine=mine,
@@ -368,7 +411,7 @@ def game_version(request: Request, slug: str, vid: str):
         builds_here=[b for b in builds if mine_here(b)], builds_elsewhere=[b for b in builds if not mine_here(b)],
         builds=builds, path=path, children=children, others=others, label=label.get(vid, vid), links=links,
         versions=versions, eligible=can, left=left, per_day=per_day, proto=proto,
-        auto_votes=AUTO_BUILD_MIN_VOTES, play_origin=PLAY_URL,
+        auto_votes=auto_votes, idea_block=block, play_origin=PLAY_URL,
         frame_src=f"{PLAY_URL}/v/{vid}/index.html?t={TICKETS.dumps(vid)}" if login else None,
     )
 
@@ -557,6 +600,7 @@ async def merge_idea(request: Request, slug: str):
             raise HTTPException(400, "One of these versions was already merged into a newer one")
         if not eligible_any(conn, login, picked):
             raise HTTPException(403, "Reach a milestone in one of these versions first")
+        need_idea_ok(conn, login)
         if not is_admin(login) and suggestions_left(conn, login) <= 0:
             raise HTTPException(429, "No ideas left today for your level. Vote for others in the meantime!")
         dup = conn.execute("SELECT id FROM suggestions WHERE game = ? AND merge_versions = ? "
@@ -703,11 +747,30 @@ def callback(request: Request, code: str = "", state: str = ""):
         return RedirectResponse("/")
     user = httpx.get("https://api.github.com/user", headers={"Authorization": f"Bearer {token}"}, timeout=15).json()
     login = user["login"]
+    with db.connect() as conn:
+        why = sign_in_refused(conn, login)
+        if why:
+            db.emit(conn, "AdminSignInRefused", login, reason=why)
+            return HTMLResponse(f"<!doctype html><meta charset=utf-8><title>Evolvia</title><p>{why}</p><p><a href='/'>Back</a></p>",
+                                status_code=403)
     request.session["login"] = login
     with db.connect() as conn:
         if conn.execute("INSERT OR IGNORE INTO players (login, created_at) VALUES (?, ?)", (login, db.now())).rowcount:
             db.emit(conn, "PlayerJoined", login)
     return RedirectResponse(request.session.pop("next", "/"), status_code=303)
+
+
+def sign_in_refused(conn, login: str) -> str | None:
+    if is_admin(login):
+        return None
+    r = settings.restriction(conn, login)
+    if r and r["level"] == "banned":
+        return "This account cannot sign in to Evolvia."
+    if settings.get(conn, "sign_in") == "roster":
+        allowed = {a.strip().lower() for a in settings.get(conn, "allowed_logins").split(",") if a.strip()}
+        if login.lower() not in roster() and login.lower() not in allowed:
+            return "Evolvia is open to the class only right now. Ask the instructor to add your GitHub login."
+    return None
 
 
 @app.post("/logout")
@@ -803,6 +866,7 @@ def suggest(request: Request, slug: str, vid: str, title: str = Form(...), body:
             raise HTTPException(400, "Prototypes don't take suggestions. Vote for one in its round.")
         if not eligible(conn, login, vid):
             raise HTTPException(403, "Reach a milestone in this version first")
+        need_idea_ok(conn, login, title, body)
         if not is_admin(login) and suggestions_left(conn, login) <= 0:
             raise HTTPException(429, "No ideas left today for your level. Vote for others in the meantime!")
         sid = conn.execute(
@@ -823,6 +887,7 @@ def vote(request: Request, sid: int):
             raise HTTPException(404, "No such open suggestion")
         if s["login"] == login:
             raise HTTPException(400, "You can't vote for your own idea")
+        need_vote_ok(conn, login)
         if not (eligible_any(conn, login, merge_list(s)) if s["merge_versions"] else eligible(conn, login, s["base_version"])):
             raise HTTPException(403, "Reach a milestone in this version first")
         weight = xp.totals(conn, login)["vote_weight"]
@@ -892,9 +957,25 @@ def promote(request: Request, slug: str, vid: str):
     return RedirectResponse(f"/g/{slug}/v/{vid}", status_code=303)
 
 
+def builds_today(conn) -> int:
+    since = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="seconds")
+    return conn.execute("SELECT COUNT(*) FROM events WHERE type = 'BuildStarted' AND at >= ?", (since,)).fetchone()[0]
+
+
+def builder_held(conn) -> str | None:
+    """Why the worker gets no job now (the /admin kill switch or the daily build limit), or None."""
+    if settings.get(conn, "builds_paused"):
+        return "paused by the instructor"
+    cap = settings.get(conn, "builds_per_day")
+    if cap and builds_today(conn) >= cap:
+        return f"daily limit of {cap} AI builds reached"
+    return None
+
+
 def auto_pick(conn):
     """The top-voted open idea that has enough votes, in a game that has not used today's automatic builds."""
-    if AUTO_BUILD_MIN_VOTES <= 0:
+    min_votes, per_game = settings.get(conn, "auto_build_min_votes"), settings.get(conn, "auto_builds_per_day")
+    if min_votes <= 0:
         return None
     since = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="seconds")
     s = conn.execute(
@@ -903,11 +984,11 @@ def auto_pick(conn):
         "AND (SELECT COUNT(*) FROM events e WHERE e.type = 'SuggestionAccepted' AND e.actor = 'claude' AND e.at >= ? "
         "     AND json_extract(e.data, '$.game') = s.game) < ? "
         "ORDER BY votes DESC, s.id LIMIT 1",
-        (AUTO_BUILD_MIN_VOTES, since, AUTO_BUILDS_PER_DAY),
+        (min_votes, since, per_game),
     ).fetchone()
     if s:
         db.emit(conn, "SuggestionAccepted", "claude", game=s["game"], suggestion=s["id"], title=s["title"], author=s["login"],
-                votes=s["votes"], rule=f"top-voted with at least {AUTO_BUILD_MIN_VOTES} votes")
+                votes=s["votes"], rule=f"top-voted with at least {min_votes} votes")
     return s
 
 
@@ -918,6 +999,9 @@ def worker_next(request: Request):
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         rounds.advance(conn)
+        held = builder_held(conn)
+        if held:
+            return {"job": None, "held": held}
         job = round_job(conn)
         if job:
             return {"job": job}
@@ -1080,6 +1164,7 @@ def idea_post(request: Request, rid: int, title: str = Form(...), body: str = Fo
             raise HTTPException(400, "This round no longer takes ideas")
         if conn.execute("SELECT 1 FROM ideas WHERE round = ? AND login = ?", (rid, login)).fetchone():
             raise HTTPException(429, "One idea per player per round")
+        need_idea_ok(conn, login, title, body)
         iid = conn.execute("INSERT INTO ideas (round, login, title, body, created_at) VALUES (?, ?, ?, ?, ?)",
                            (rid, login, title, body, db.now())).lastrowid
         db.emit(conn, "IdeaSubmitted", login, round=rid, idea=iid, text=title)
@@ -1097,6 +1182,7 @@ def idea_vote(request: Request, iid: int):
             raise HTTPException(400, "Ideas can be voted on while a round takes ideas")
         if i["login"] == login:
             raise HTTPException(400, "You can't vote for your own idea")
+        need_vote_ok(conn, login)
         weight = xp.totals(conn, login)["vote_weight"]
         if conn.execute("INSERT OR IGNORE INTO idea_votes (idea, login, weight, created_at) VALUES (?, ?, ?, ?)",
                         (iid, login, weight, db.now())).rowcount:
@@ -1117,6 +1203,7 @@ def prototype_vote(request: Request, rid: int, idea: int = Form(...)):
             raise HTTPException(404, "No such prototype in this round")
         if not p["reached"]:
             raise HTTPException(403, "Reach a milestone in this prototype first")
+        need_vote_ok(conn, login)
         if conn.execute("INSERT OR IGNORE INTO proto_votes (round, login, idea, created_at) VALUES (?, ?, ?, ?)",
                         (rid, login, idea, db.now())).rowcount:
             db.emit(conn, "PrototypeVoted", login, round=rid, idea=idea)
@@ -1312,5 +1399,233 @@ retire_existing_merges()
 @app.get("/api/events")
 def events(after: int = 0, limit: int = 200):
     with db.connect() as conn:
-        rows = conn.execute("SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?", (after, min(limit, 1000))).fetchall()
+        rows = conn.execute("SELECT * FROM events WHERE id > ? AND type NOT LIKE 'Admin%' ORDER BY id LIMIT ?",
+                            (after, min(limit, 1000))).fetchall()
     return [{"id": r["id"], "type": r["type"], "at": r["at"], "actor": r["actor"], "data": json.loads(r["data"])} for r in rows]
+
+
+# ---------- admin dashboard: activity, guardrails, player restrictions ----------
+
+LOCAL_TZ = os.environ.get("ADMIN_TZ", "Europe/Warsaw")
+
+
+def when(iso: str | None) -> str:
+    """'01 Dec 09:23' in the instructor's time zone."""
+    if not iso:
+        return ""
+    from zoneinfo import ZoneInfo
+    try:
+        return datetime.fromisoformat(iso).astimezone(ZoneInfo(LOCAL_TZ)).strftime("%d %b %H:%M")
+    except ValueError:
+        return iso
+
+
+def ago(iso: str | None) -> str:
+    if not iso:
+        return "never"
+    secs = (datetime.now(UTC) - datetime.fromisoformat(iso)).total_seconds()
+    for unit, size in (("d", 86400), ("h", 3600), ("min", 60)):
+        if secs >= size:
+            return f"{int(secs // size)} {unit} ago"
+    return "just now"
+
+
+templates.env.filters["when"] = when
+templates.env.filters["ago"] = ago
+
+
+def need_admin(request: Request) -> str:
+    login = need_login(request)
+    if not is_admin(login):
+        raise HTTPException(403, "Admins only")
+    return login
+
+
+def since(**delta) -> str:
+    return (datetime.now(UTC) - timedelta(**delta)).isoformat(timespec="seconds")
+
+
+def event_summary(e) -> str:
+    """One line for the admin feed: the event's data without ids nobody reads."""
+    d = json.loads(e["data"]) if isinstance(e["data"], str) else e["data"]
+    skip = {"session", "base_version"}
+    parts = [f"{k}={v}" for k, v in d.items() if k not in skip and v not in (None, "", [])]
+    return ", ".join(parts)[:220]
+
+
+def admin_players(conn) -> list[dict]:
+    names = roster()
+    rows = conn.execute(
+        "SELECT p.login, p.created_at, "
+        "(SELECT COUNT(*) FROM sessions s WHERE s.login = p.login) AS sessions, "
+        "(SELECT COUNT(*) FROM sessions s WHERE s.login = p.login AND s.started_at >= ?) AS sessions_7d, "
+        "(SELECT COALESCE(SUM(seconds), 0) FROM sessions s WHERE s.login = p.login) AS play_seconds, "
+        "(SELECT MAX(started_at) FROM sessions s WHERE s.login = p.login) AS last_play, "
+        "(SELECT MAX(at) FROM events e WHERE e.actor = p.login) AS last_seen, "
+        "(SELECT COUNT(*) FROM milestones m WHERE m.login = p.login) AS milestones, "
+        "(SELECT COUNT(*) FROM suggestions x WHERE x.login = p.login) AS ideas, "
+        "(SELECT COUNT(*) FROM suggestions x WHERE x.login = p.login AND x.status = 'live') AS live, "
+        "(SELECT COUNT(*) FROM votes v WHERE v.login = p.login) AS votes, "
+        "(SELECT COUNT(*) FROM events e WHERE e.actor = p.login AND e.type = 'MilestoneRejected') AS too_fast "
+        "FROM players p", (since(days=7),)).fetchall()
+    out = []
+    for r in rows:
+        t = xp.totals(conn, r["login"])
+        x = settings.restriction(conn, r["login"])
+        out.append({**dict(r), "name": names.get(r["login"].lower(), ""), "xp": t["current"], "lifetime": t["lifetime"],
+                    "level": t["level"], "restriction": dict(x) if x else None, "admin": is_admin(r["login"])})
+    out.sort(key=lambda p: p["last_seen"] or "", reverse=True)
+    return out
+
+
+def admin_daily(conn, days: int = 14) -> list[dict]:
+    start = (datetime.now(UTC) - timedelta(days=days - 1)).date()
+    out = {(start + timedelta(days=i)).isoformat(): {"active": 0, "sessions": 0, "ideas": 0, "builds": 0} for i in range(days)}
+    for day, active, n in conn.execute(
+            "SELECT substr(started_at, 1, 10) d, COUNT(DISTINCT login), COUNT(*) FROM sessions WHERE started_at >= ? GROUP BY d",
+            (start.isoformat(),)):
+        if day in out:
+            out[day].update(active=active, sessions=n)
+    for day, n in conn.execute("SELECT substr(created_at, 1, 10) d, COUNT(*) FROM suggestions WHERE created_at >= ? GROUP BY d",
+                               (start.isoformat(),)):
+        if day in out:
+            out[day]["ideas"] = n
+    for day, n in conn.execute("SELECT substr(at, 1, 10) d, COUNT(*) FROM events WHERE type = 'BuildStarted' AND at >= ? GROUP BY d",
+                               (start.isoformat(),)):
+        if day in out:
+            out[day]["builds"] = n
+    return [{"day": datetime.fromisoformat(d).strftime("%a %d"), **v} for d, v in out.items()]
+
+
+ADMIN_EVENT_TYPES = ("PlayerJoined", "SessionStarted", "MilestoneReached", "MilestoneRejected", "SuggestionSubmitted",
+                     "SuggestionVoted", "SuggestionAccepted", "SuggestionRejected", "BuildStarted", "BuildSucceeded",
+                     "BuildFailed", "GameProposed", "GameCreated", "XpAwarded", "LevelReached", "AdminSettingChanged",
+                     "AdminPlayerRestricted", "AdminPlayerRestrictionLifted", "AdminIdeaBlocked", "AdminSignInRefused")
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_home(request: Request, type: str = "", who: str = "", everything: int = 0):
+    need_admin(request)
+    with db.connect() as conn:
+        d1, d7 = since(days=1), since(days=7)
+        one = lambda q, *a: conn.execute(q, a).fetchone()[0]  # noqa: E731
+        tiles = {
+            "players": one("SELECT COUNT(*) FROM players"),
+            "new_7d": one("SELECT COUNT(*) FROM players WHERE created_at >= ?", d7),
+            "active_1d": one("SELECT COUNT(DISTINCT login) FROM sessions WHERE started_at >= ?", d1),
+            "active_7d": one("SELECT COUNT(DISTINCT login) FROM sessions WHERE started_at >= ?", d7),
+            "sessions_1d": one("SELECT COUNT(*) FROM sessions WHERE started_at >= ?", d1),
+            "minutes_1d": one("SELECT COALESCE(SUM(seconds), 0) FROM sessions WHERE started_at >= ?", d1) // 60,
+            "milestones_1d": one("SELECT COUNT(*) FROM milestones WHERE reached_at >= ?", d1),
+            "ideas_1d": one("SELECT COUNT(*) FROM suggestions WHERE created_at >= ?", d1)
+                        + one("SELECT COUNT(*) FROM ideas WHERE created_at >= ?", d1),
+            "votes_1d": one("SELECT COUNT(*) FROM votes WHERE created_at >= ?", d1),
+            "builds_1d": builds_today(conn),
+            "live_7d": one("SELECT COUNT(*) FROM events WHERE type = 'BuildSucceeded' AND at >= ?", d7),
+            "failed_7d": one("SELECT COUNT(*) FROM events WHERE type = 'BuildFailed' AND at >= ?", d7),
+            "blocked_7d": one("SELECT COUNT(*) FROM events WHERE type IN ('AdminIdeaBlocked', 'AdminSignInRefused') AND at >= ?", d7),
+            "too_fast_7d": one("SELECT COUNT(*) FROM events WHERE type = 'MilestoneRejected' AND at >= ?", d7),
+        }
+        worker_seen = one("SELECT MAX(at) FROM events WHERE actor IN ('worker', 'claude')")
+        queue = {
+            "suggestions": conn.execute("SELECT id, game, base_version, login, title, status, build_note, "
+                                        "COALESCE(updated_at, created_at) AS at FROM suggestions "
+                                        "WHERE status IN ('accepted', 'building') ORDER BY at").fetchall(),
+            "ideas": conn.execute("SELECT id, login, title, status, build_note, proto_round, COALESCE(updated_at, created_at) AS at "
+                                  "FROM ideas WHERE status IN ('queued', 'building') ORDER BY at").fetchall(),
+            "merges": conn.execute("SELECT id, game, login, status, build_note, COALESCE(updated_at, created_at) AS at "
+                                   "FROM merges WHERE status IN ('queued', 'building') ORDER BY at").fetchall(),
+        }
+        failures = [{**dict(e), "summary": event_summary(e)} for e in conn.execute(
+            "SELECT * FROM events WHERE type = 'BuildFailed' ORDER BY id DESC LIMIT 5")]
+        where, args = ["1"] if everything or type else ["type NOT IN ('BuildProgress', 'XpAwarded', 'SessionEnded')"], []
+        if type:
+            where, args = where + ["type = ?"], args + [type]
+        if who:
+            where += ["(actor = ? COLLATE NOCASE OR json_extract(data, '$.player') = ? OR json_extract(data, '$.author') = ?)"]
+            args += [who, who, who]
+        feed = [{**dict(e), "summary": event_summary(e)} for e in conn.execute(
+            f"SELECT * FROM events WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", (*args, 300 if type or who else 60))]
+        ctx = dict(tiles=tiles, daily=admin_daily(conn), players=admin_players(conn), queue=queue, failures=failures,
+                   feed=feed, settings=settings.all_(conn), held=builder_held(conn), worker_seen=worker_seen,
+                   event_types=ADMIN_EVENT_TYPES, f_type=type, f_who=who, everything=everything,
+                   cap=settings.get(conn, "builds_per_day"))
+    peak = max([1] + [max(d["sessions"], d["ideas"], d["builds"]) for d in ctx["daily"]])
+    return page(request, "admin.html", peak=peak, **ctx)
+
+
+@app.post("/admin/settings")
+async def admin_settings(request: Request):
+    login = need_admin(request)
+    form = await request.form()
+    with db.connect() as conn:
+        for key, spec in settings.SPEC.items():
+            try:
+                if spec[0] is bool:
+                    settings.set_(conn, key, key in form, login)
+                elif key in form:
+                    settings.set_(conn, key, str(form[key]).strip(), login)
+            except ValueError as e:
+                raise HTTPException(400, f"{settings.SPEC[key][2]}: {e}") from e
+    return RedirectResponse("/admin#guardrails", status_code=303)
+
+
+@app.post("/admin/players/{login}/restrict")
+def admin_restrict(request: Request, login: str, level: str = Form(...), reason: str = Form(""), days: int = Form(0),
+                   back: str = Form("")):
+    admin = need_admin(request)
+    if is_admin(login):
+        raise HTTPException(400, "Admins cannot be restricted")
+    with db.connect() as conn:
+        if not conn.execute("SELECT 1 FROM players WHERE login = ?", (login,)).fetchone():
+            raise HTTPException(404, "No such player")
+        try:
+            settings.restrict(conn, login, level, reason, admin, max(0, days))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+    return RedirectResponse(back if back.startswith("/admin") else "/admin#players", status_code=303)
+
+
+@app.post("/admin/players/{login}/lift")
+def admin_lift(request: Request, login: str, back: str = Form("")):
+    admin = need_admin(request)
+    with db.connect() as conn:
+        settings.lift(conn, login, admin)
+    return RedirectResponse(back if back.startswith("/admin") else "/admin#players", status_code=303)
+
+
+@app.post("/admin/players/{login}/xp")
+def admin_xp(request: Request, login: str, points: int = Form(...), reason: str = Form("manual")):
+    admin = need_admin(request)
+    if reason not in ("bug", "prototype", "rollback", "manual") or not -500 <= points <= 500:
+        raise HTTPException(400, "Points between -500 and 500, reason bug, prototype, rollback or manual")
+    with db.connect() as conn:
+        if not conn.execute("SELECT 1 FROM players WHERE login = ?", (login,)).fetchone():
+            raise HTTPException(404, "No such player")
+        xp.award(conn, login, points, reason, actor=admin)
+    return RedirectResponse(f"/admin/p/{login}", status_code=303)
+
+
+@app.get("/admin/p/{login}", response_class=HTMLResponse)
+def admin_player(request: Request, login: str):
+    need_admin(request)
+    with db.connect() as conn:
+        p = conn.execute("SELECT * FROM players WHERE login = ?", (login,)).fetchone()
+        if not p:
+            raise HTTPException(404, "No such player")
+        login = p["login"]
+        info = next(x for x in admin_players(conn) if x["login"] == login)
+        sessions = conn.execute("SELECT s.*, v.game FROM sessions s JOIN versions v ON v.id = s.version "
+                                "WHERE s.login = ? ORDER BY s.id DESC LIMIT 60", (login,)).fetchall()
+        milestones = conn.execute("SELECT m.*, v.game FROM milestones m JOIN versions v ON v.id = m.version "
+                                  "WHERE m.login = ? ORDER BY m.reached_at DESC LIMIT 60", (login,)).fetchall()
+        ideas = conn.execute(f"SELECT s.*, {VOTES} AS votes FROM suggestions s WHERE s.login = ? ORDER BY s.id DESC",
+                             (login,)).fetchall()
+        game_ideas = conn.execute("SELECT i.*, r.kind FROM ideas i JOIN rounds r ON r.id = i.round WHERE i.login = ? "
+                                  "ORDER BY i.id DESC", (login,)).fetchall()
+        feed = [{**dict(e), "summary": event_summary(e)} for e in conn.execute(
+            "SELECT * FROM events WHERE (actor = ? OR json_extract(data, '$.player') = ? OR json_extract(data, '$.author') = ?) "
+            "AND type NOT IN ('BuildProgress') ORDER BY id DESC LIMIT 200", (login, login, login))]
+        history = conn.execute("SELECT * FROM xp WHERE login = ? ORDER BY id DESC LIMIT 50", (login,)).fetchall()
+    return page(request, "admin_player.html", p=info, sessions=sessions, milestones=milestones, ideas=ideas,
+                game_ideas=game_ideas, feed=feed, history=history)

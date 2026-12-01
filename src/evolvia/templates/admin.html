@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Admin · Evolvia{% endblock %}
+{% block main %}
+<section class="admin-head">
+  <h1>Admin</h1>
+  <nav class="admin-nav">
+    <a href="#activity">Activity</a> <a href="#builder">Builder</a> <a href="#guardrails">Guardrails</a>
+    <a href="#players">Players</a> <a href="#feed">Event feed</a> <a href="/admin/xp.csv">XP export (CSV)</a>
+  </nav>
+</section>
+
+{% if held or settings.ideas_paused.value or not settings.new_games.value or settings.sign_in.value != 'open' %}
+<section class="alerts">
+  {% if held %}<p class="alert">The AI builder is on hold: {{ held }}.</p>{% endif %}
+  {% if settings.ideas_paused.value %}<p class="alert">New ideas are paused.</p>{% endif %}
+  {% if not settings.new_games.value %}<p class="alert">The + card (new games) is off.</p>{% endif %}
+  {% if settings.sign_in.value != 'open' %}<p class="alert">Sign-in is limited to the roster and the allowed list.</p>{% endif %}
+</section>
+{% endif %}
+
+<section id="activity">
+  <h2>Activity</h2>
+  <div class="tiles">
+    <div class="tile"><span>Players</span><strong>{{ tiles.players }}</strong><small>+{{ tiles.new_7d }} this week</small></div>
+    <div class="tile"><span>Active today</span><strong>{{ tiles.active_1d }}</strong><small>{{ tiles.active_7d }} this week</small></div>
+    <div class="tile"><span>Play sessions today</span><strong>{{ tiles.sessions_1d }}</strong><small>{{ tiles.minutes_1d }} min played</small></div>
+    <div class="tile"><span>Milestones today</span><strong>{{ tiles.milestones_1d }}</strong><small>{{ tiles.too_fast_7d }} too fast this week</small></div>
+    <div class="tile"><span>Ideas today</span><strong>{{ tiles.ideas_1d }}</strong><small>{{ tiles.votes_1d }} votes</small></div>
+    <div class="tile{% if cap and tiles.builds_1d >= cap %} warn{% endif %}"><span>AI builds (24 h)</span><strong>{{ tiles.builds_1d }}{% if cap %}<em> / {{ cap }}</em>{% endif %}</strong><small>{{ tiles.live_7d }} live, {{ tiles.failed_7d }} failed this week</small></div>
+    <div class="tile{% if tiles.blocked_7d %} warn{% endif %}"><span>Blocked this week</span><strong>{{ tiles.blocked_7d }}</strong><small>ideas and sign-ins stopped by guardrails</small></div>
+  </div>
+
+  <h3 class="sub">Last 14 days</h3>
+  <div class="chart" role="img" aria-label="Daily play sessions, ideas and AI builds over the last 14 days">
+    {% for d in daily %}
+    <div class="day" title="{{ d.day }}: {{ d.active }} players, {{ d.sessions }} sessions, {{ d.ideas }} ideas, {{ d.builds }} builds">
+      <div class="bars">
+        <i class="b-sessions" style="height: {{ (100 * d.sessions / peak)|round(1) }}%"></i>
+        <i class="b-ideas" style="height: {{ (100 * d.ideas / peak)|round(1) }}%"></i>
+        <i class="b-builds" style="height: {{ (100 * d.builds / peak)|round(1) }}%"></i>
+      </div>
+      <span class="n">{{ d.active }}</span>
+      <span class="lbl">{{ d.day }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="legend small muted"><i class="b-sessions"></i> play sessions <i class="b-ideas"></i> ideas <i class="b-builds"></i> AI builds · the number under each day is active players</p>
+</section>
+
+<section id="builder">
+  <h2>Builder</h2>
+  <p class="muted">Worker last active: <strong>{{ worker_seen|ago }}</strong>{% if worker_seen %} ({{ worker_seen|when }}){% endif %}.
+    {% if held %}<strong class="bad">On hold: {{ held }}.</strong>{% endif %}</p>
+  {% set q = queue.suggestions|list + queue.ideas|list + queue.merges|list %}
+  {% if q %}
+  <table class="admin">
+    <thead><tr><th>Waiting since</th><th>What</th><th>By</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for s in queue.suggestions %}
+      <tr><td>{{ s.at|when }}</td><td><a href="/g/{{ s.game }}/v/{{ s.base_version }}#builds">What if {{ s.title|idea }}</a> <span class="muted">({{ s.game }})</span></td>
+        <td><a href="/admin/p/{{ s.login }}">@{{ s.login }}</a></td><td><span class="status status-{{ s.status }}">{{ s.status }}</span> {{ s.build_note }}</td></tr>
+    {% endfor %}
+    {% for i in queue.ideas %}
+      <tr><td>{{ i.at|when }}</td><td>New game: a game where {{ i.title }}</td>
+        <td><a href="/admin/p/{{ i.login }}">@{{ i.login }}</a></td><td><span class="status status-{{ i.status }}">{{ i.status }}</span> {{ i.build_note }}</td></tr>
+    {% endfor %}
+    {% for m in queue.merges %}
+      <tr><td>{{ m.at|when }}</td><td><a href="/g/{{ m.game }}/tree#merges">Merge in {{ m.game }}</a></td>
+        <td><a href="/admin/p/{{ m.login }}">@{{ m.login }}</a></td><td><span class="status status-{{ m.status }}">{{ m.status }}</span> {{ m.build_note }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">Nothing waiting for the builder.</p>{% endif %}
+  {% if failures %}
+  <h3 class="sub">Last failed builds</h3>
+  <ul class="plain">{% for e in failures %}<li><span class="muted">{{ e.at|when }}</span> {{ e.summary }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+<section id="guardrails">
+  <h2>Guardrails</h2>
+  <p class="muted">Changes apply at once, no deploy. Admins are never limited. Each change is logged in the feed below.</p>
+  <form method="post" action="/admin/settings" class="guardrails">
+    {% for key, s in settings.items() %}
+    <div class="g-row{% if s.value != s.default %} changed{% endif %}">
+      {% if s.type == 'bool' %}
+        <label class="g-check"><input type="checkbox" name="{{ key }}"{% if s.value %} checked{% endif %}> <strong>{{ s.label }}</strong></label>
+      {% elif s.choices %}
+        <label for="g-{{ key }}"><strong>{{ s.label }}</strong></label>
+        <select id="g-{{ key }}" name="{{ key }}">{% for c in s.choices %}<option{% if c == s.value %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+      {% elif s.type == 'int' %}
+        <label for="g-{{ key }}"><strong>{{ s.label }}</strong></label>
+        <input id="g-{{ key }}" name="{{ key }}" type="number" min="0" max="100000" value="{{ s.value }}">
+      {% else %}
+        <label for="g-{{ key }}"><strong>{{ s.label }}</strong></label>
+        <input id="g-{{ key }}" name="{{ key }}" value="{{ s.value }}" maxlength="2000">
+      {% endif %}
+      <p class="small muted">{{ s.help }}{% if s.value != s.default %} Default: {{ s.default if s.default != '' else 'empty' }}. Changed by @{{ s.changed_by }} {{ s.changed_at|when }}.{% endif %}</p>
+    </div>
+    {% endfor %}
+    <button type="submit">Save guardrails</button>
+  </form>
+</section>
+
+<section id="players">
+  <h2>Players <span class="muted">({{ players|length }})</span></h2>
+  <div class="scroll">
+  <table class="admin">
+    <thead><tr><th>Player</th><th>Last seen</th><th class="num">Sessions<br><small>7 d / all</small></th><th class="num">Played</th>
+      <th class="num">Milestones</th><th class="num">Ideas<br><small>live / all</small></th><th class="num">Votes</th><th class="num">XP</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for p in players %}
+      <tr class="{{ 'restricted' if p.restriction }}">
+        <td><a href="/admin/p/{{ p.login }}">@{{ p.login }}</a>{% if p.name %}<br><small class="muted">{{ p.name }}</small>{% endif %}</td>
+        <td title="{{ p.last_seen|when }}">{{ p.last_seen|ago }}</td>
+        <td class="num">{{ p.sessions_7d }} / {{ p.sessions }}</td>
+        <td class="num">{{ (p.play_seconds // 60) }} min</td>
+        <td class="num">{{ p.milestones }}{% if p.too_fast %} <span class="bad" title="milestones rejected as too fast">⚠ {{ p.too_fast }}</span>{% endif %}</td>
+        <td class="num">{{ p.live }} / {{ p.ideas }}</td>
+        <td class="num">{{ p.votes }}</td>
+        <td class="num">{{ p.xp }} <small class="muted">{{ p.level }}</small></td>
+        <td>{% if p.admin %}<span class="status status-live">admin</span>
+            {% elif p.restriction %}<span class="status status-failed">{{ p.restriction.level }}</span>{% if p.restriction.until %} <small class="muted">until {{ p.restriction.until|when }}</small>{% endif %}
+            {% else %}<span class="muted small">ok</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="feed">
+  <h2>Event feed</h2>
+  <form method="get" action="/admin#feed" class="filters">
+    <select name="type" aria-label="Event type"><option value="">All types</option>{% for t in event_types %}<option{% if t == f_type %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+    <input name="who" value="{{ f_who }}" placeholder="GitHub login" aria-label="Player">
+    <label class="small"><input type="checkbox" name="everything" value="1"{% if everything %} checked{% endif %}> include build progress, XP and session ends</label>
+    <button type="submit">Filter</button> {% if f_type or f_who %}<a href="/admin#feed">Clear</a>{% endif %}
+  </form>
+  <table class="admin feed">
+    <thead><tr><th>When</th><th>Who</th><th>Event</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for e in feed %}
+      <tr class="{{ 'admin-ev' if e.type.startswith('Admin') }}"><td title="{{ e.at }}">{{ e.at|when }}</td>
+        <td>{% if e.actor in ('worker', 'claude', 'system', 'admin') %}<span class="muted">{{ e.actor }}</span>{% else %}<a href="/admin/p/{{ e.actor }}">@{{ e.actor }}</a>{% endif %}</td>
+        <td><a href="/admin?type={{ e.type }}#feed">{{ e.type }}</a></td><td class="small">{{ e.summary }}</td></tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">No events.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if not f_type and not f_who %}<p class="small muted">The latest 60 events. Filter by type or player to see more.</p>{% endif %}
+</section>
+{% endblock %}

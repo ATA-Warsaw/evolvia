@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}@{{ p.login }} · Admin · Evolvia{% endblock %}
+{% block main %}
+<section class="admin-head">
+  <p class="small"><a href="/admin#players">← All players</a></p>
+  <h1>@{{ p.login }}{% if p.name %} <span class="muted">{{ p.name }}</span>{% endif %}</h1>
+  <p class="muted">Joined {{ p.created_at|when }} · last seen {{ p.last_seen|ago }} · {{ p.level }}, {{ p.xp }} XP ({{ p.lifetime }} lifetime) ·
+    <a href="/p/{{ p.login }}">public profile</a> · <a href="https://github.com/{{ p.login }}">GitHub</a></p>
+  <div class="tiles">
+    <div class="tile"><span>Sessions</span><strong>{{ p.sessions }}</strong><small>{{ p.sessions_7d }} this week</small></div>
+    <div class="tile"><span>Played</span><strong>{{ p.play_seconds // 60 }}<em> min</em></strong></div>
+    <div class="tile{% if p.too_fast %} warn{% endif %}"><span>Milestones</span><strong>{{ p.milestones }}</strong><small>{{ p.too_fast }} rejected as too fast</small></div>
+    <div class="tile"><span>Ideas</span><strong>{{ p.ideas }}</strong><small>{{ p.live }} went live</small></div>
+    <div class="tile"><span>Votes given</span><strong>{{ p.votes }}</strong></div>
+  </div>
+</section>
+
+<section class="admin-actions">
+  <article class="card">
+    <h3>Access</h3>
+    {% if p.admin %}
+      <p>Admin: never limited.</p>
+    {% elif p.restriction %}
+      <p><span class="status status-failed">{{ p.restriction.level }}</span>
+        {% if p.restriction.level == 'muted' %}can play, cannot post ideas or vote{% else %}cannot sign in{% endif %}
+        {% if p.restriction.until %}until {{ p.restriction.until|when }}{% else %}until lifted{% endif %}.
+        Set by @{{ p.restriction.by }} {{ p.restriction.at|when }}{% if p.restriction.reason %}: “{{ p.restriction.reason }}”{% endif %}</p>
+      <form method="post" action="/admin/players/{{ p.login }}/lift"><input type="hidden" name="back" value="/admin/p/{{ p.login }}"><button>Lift restriction</button></form>
+    {% else %}
+      <p class="muted">No restriction.</p>
+    {% endif %}
+    {% if not p.admin %}
+    <form method="post" action="/admin/players/{{ p.login }}/restrict" class="inline-form">
+      <input type="hidden" name="back" value="/admin/p/{{ p.login }}">
+      <select name="level" aria-label="Restriction">
+        <option value="muted">Mute: play only</option>
+        <option value="banned">Ban: no sign-in</option>
+      </select>
+      <select name="days" aria-label="For how long">
+        <option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">until lifted</option>
+      </select>
+      <input name="reason" maxlength="300" placeholder="Reason (the player sees it when muted)">
+      <button>Apply</button>
+    </form>
+    {% endif %}
+  </article>
+  <article class="card">
+    <h3>XP</h3>
+    <form method="post" action="/admin/players/{{ p.login }}/xp" class="inline-form">
+      <input name="points" type="number" min="-500" max="500" required placeholder="+10 or -20" aria-label="Points">
+      <select name="reason" aria-label="Reason"><option>bug</option><option>prototype</option><option>rollback</option><option selected>manual</option></select>
+      <button>Award</button>
+    </form>
+    <p class="small muted">bug +10, prototype +50, rollback −20.</p>
+  </article>
+</section>
+
+<section>
+  <h2>Ideas</h2>
+  {% if ideas or game_ideas %}
+  <table class="admin">
+    <thead><tr><th>Posted</th><th>Idea</th><th class="num">Votes</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for s in ideas %}
+      <tr><td>{{ s.created_at|when }}</td><td><a href="/g/{{ s.game }}/v/{{ s.base_version }}#suggestions">What if {{ s.title|idea }}</a> <span class="muted">({{ s.game }})</span>
+        {% if s.build_note and s.status in ('rejected', 'failed') %}<br><small class="muted">{{ s.build_note }}</small>{% endif %}</td>
+        <td class="num">{{ s.votes }}</td><td><span class="status status-{{ s.status }}">{{ s.status }}</span></td></tr>
+    {% endfor %}
+    {% for i in game_ideas %}
+      <tr><td>{{ i.created_at|when }}</td><td>{{ 'New game (+ card)' if i.kind == 'pitch' else 'Round idea' }}: a game where {{ i.title }}</td>
+        <td class="num">–</td><td><span class="status status-{{ i.status }}">{{ i.status }}</span></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No ideas yet.</p>{% endif %}
+</section>
+
+<section class="two-col">
+  <div>
+    <h2>Play sessions</h2>
+    {% if sessions %}
+    <table class="admin">
+      <thead><tr><th>Started</th><th>Version</th><th class="num">Length</th><th class="num">Score</th></tr></thead>
+      <tbody>{% for s in sessions %}
+        <tr><td>{{ s.started_at|when }}</td><td><a href="/g/{{ s.game }}/v/{{ s.version }}">{{ s.version }}</a></td>
+          <td class="num">{% if s.seconds is not none %}{{ s.seconds // 60 }}:{{ '%02d' % (s.seconds % 60) }}{% else %}<span class="muted">open</span>{% endif %}</td>
+          <td class="num">{{ s.score if s.score is not none else '' }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+    {% else %}<p class="muted">Never played.</p>{% endif %}
+  </div>
+  <div>
+    <h2>Milestones</h2>
+    {% if milestones %}
+    <table class="admin">
+      <thead><tr><th>Reached</th><th>Version</th><th>Milestone</th><th class="num">After</th></tr></thead>
+      <tbody>{% for m in milestones %}
+        <tr><td>{{ m.reached_at|when }}</td><td>{{ m.version }}</td><td>{{ m.milestone }}</td><td class="num">{{ m.seconds }} s</td></tr>
+      {% endfor %}</tbody>
+    </table>
+    {% else %}<p class="muted">No milestones yet.</p>{% endif %}
+  </div>
+</section>
+
+<section>
+  <h2>Everything @{{ p.login }} did</h2>
+  <table class="admin feed">
+    <thead><tr><th>When</th><th>Who</th><th>Event</th><th>Details</th></tr></thead>
+    <tbody>{% for e in feed %}
+      <tr class="{{ 'admin-ev' if e.type.startswith('Admin') }}"><td title="{{ e.at }}">{{ e.at|when }}</td><td>{{ e.actor }}</td><td>{{ e.type }}</td><td class="small">{{ e.summary }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">No events.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endblock %}

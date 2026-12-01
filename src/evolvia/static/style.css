@@ -47,7 +47,7 @@ aside section { background: var(--panel); border: 1px solid var(--line); border-
 .milestones { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; color: var(--muted); }
 .milestones .done { color: var(--accent); font-weight: 600; }
 form label { display: block; font-size: 0.85rem; color: var(--muted); margin: 0.5rem 0 0.2rem; }
-input, textarea { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem; font: inherit; }
+input, textarea, select { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem; font: inherit; }
 form button { margin-top: 0.7rem; }
 
 .ideas, .versions { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
@@ -180,3 +180,52 @@ table.xp td.neg { color: #ef476f; }
 .spin { width: 2rem; height: 2rem; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* ---------- admin dashboard ---------- */
+.admin-nav { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.95rem; }
+.alerts .alert { margin: 0 0 0.4rem; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid #ef476f; background: rgba(239, 71, 111, 0.12); }
+.bad { color: #ef476f; }
+h3.sub { margin-top: 1.4rem; font-size: 1rem; color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 0.6rem; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0.7rem 0.85rem; display: grid; gap: 0.15rem; }
+.tile span { color: var(--muted); font-size: 0.8rem; }
+.tile strong { font: 600 1.6rem/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.tile strong em { font-style: normal; font-size: 0.9rem; color: var(--muted); }
+.tile small { color: var(--muted); font-size: 0.75rem; }
+.tile.warn { border-color: var(--warm); }
+.chart { display: grid; grid-template-columns: repeat(14, 1fr); gap: 0.35rem; align-items: end; max-width: 52rem; }
+.chart .day { display: grid; gap: 0.15rem; justify-items: center; }
+.chart .bars { height: 7.5rem; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; border-bottom: 1px solid var(--line); }
+.chart .bars i { width: 28%; min-height: 1px; border-radius: 3px 3px 0 0; display: block; }
+.b-sessions { background: var(--accent); }
+.b-ideas { background: var(--warm); }
+.b-builds { background: #7aa2f7; }
+.chart .n { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.chart .lbl { font-size: 0.7rem; color: var(--muted); white-space: nowrap; }
+.legend i { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; margin: 0 0.25rem 0 0.6rem; vertical-align: -1px; }
+.legend i:first-child { margin-left: 0; }
+.scroll { overflow-x: auto; }
+table.admin { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 0.9rem; }
+table.admin th, table.admin td { text-align: left; padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.admin th { color: var(--muted); font-weight: 600; font-size: 0.8rem; }
+table.admin .num { text-align: right; white-space: nowrap; }
+table.admin tr.restricted td { background: rgba(239, 71, 111, 0.06); }
+table.admin tr.admin-ev td { background: rgba(255, 209, 102, 0.07); }
+table.feed td:first-child { white-space: nowrap; color: var(--muted); }
+table.feed td.small { word-break: break-word; }
+form.guardrails { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 0.7rem; }
+form.guardrails .g-row { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0.7rem 0.85rem; display: grid; gap: 0.35rem; align-content: start; }
+form.guardrails .g-row.changed { border-color: var(--warm); }
+form.guardrails .g-row p { margin: 0; }
+form.guardrails button { grid-column: 1 / -1; justify-self: start; }
+.g-check { display: flex; gap: 0.5rem; align-items: center; }
+.filters, .inline-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.8rem; }
+.inline-form input[name="reason"] { flex: 1 1 14rem; }
+.admin-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 0.8rem; }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr)); gap: 1.2rem; }
+ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.3rem; font-size: 0.9rem; }
+input[type="checkbox"] { width: auto; accent-color: var(--accent); }
+.filters select, .filters input, .inline-form select, .inline-form input { width: auto; }
+.g-check { justify-content: flex-start; }
+.g-check input { width: 1.1rem; height: 1.1rem; margin: 0; }
+.inline-form input[name="points"] { width: 8rem; }

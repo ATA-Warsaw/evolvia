@@ -11,7 +11,7 @@ worker poll calls:
 
 The idea board is shared by all rounds: ideas that don't win stay open and can win a later round.
 
-A "pitch" (rounds.kind = 'pitch') is the "+" on the home page: a player with NEW_GAME_XP lifetime XP proposes a new
+A "pitch" (rounds.kind = 'pitch') is the "+" on the home page: a player with enough lifetime XP (settings.new_game_xp) proposes a new
 game on their own. It skips the idea board and the vote: prototyping -> creating -> closed, so a pitch that builds
 becomes a game.
 """
@@ -20,15 +20,14 @@ import os
 import re
 from datetime import UTC, datetime, timedelta
 
-from . import db, xp
+from . import db, settings, xp
 
 PROTOTYPES_REPO = os.environ.get("PROTOTYPES_REPO", "pbrudny/evolvia-prototypes")
 GAMES_OWNER = os.environ.get("GAMES_OWNER", "pbrudny")
 TOP = 3
 PROTOTYPE_WIN = 50
 ACTIVE = ("ideas", "prototyping", "voting", "creating", "publishing")
-NEW_GAME_XP = 100     # lifetime XP needed to propose a new game (the "+" on the home page)
-NEW_GAME_DAYS = 7     # one new game per player per week (failed attempts don't count)
+# The "+" card's limits (new_games, new_game_xp, new_game_days) are guardrails in settings.py, changed on /admin.
 
 # An idea's votes: weighted (a Curator's vote counts double).
 IDEA_VOTES = "(SELECT COALESCE(SUM(weight), 0) FROM idea_votes WHERE idea = i.id)"
@@ -49,21 +48,25 @@ def active(conn):
 
 def proposal_status(conn, login: str | None, admin: bool) -> dict:
     """May this player propose a new game now? {"ok", "reason", "xp", "need"}."""
-    out = {"ok": False, "reason": "", "xp": 0, "need": NEW_GAME_XP}
+    need, days = settings.get(conn, "new_game_xp"), settings.get(conn, "new_game_days")
+    out = {"ok": False, "reason": "", "xp": 0, "need": max(need, 1)}
+    if not admin and not settings.get(conn, "new_games"):
+        out["reason"] = "New games are paused for now. Play the games and suggest what comes next."
+        return out
     if not login:
-        out["reason"] = f"Sign in, play the games and collect {NEW_GAME_XP} XP to propose a game of your own."
+        out["reason"] = f"Sign in, play the games and collect {need} XP to propose a game of your own."
         return out
     out["xp"] = xp.totals(conn, login)["lifetime"]
-    if not admin and out["xp"] < NEW_GAME_XP:
-        out["reason"] = f"Collect {NEW_GAME_XP} XP in the games to unlock this. You have {out['xp']}."
+    if not admin and out["xp"] < need:
+        out["reason"] = f"Collect {need} XP in the games to unlock this. You have {out['xp']}."
     elif conn.execute(f"SELECT 1 FROM rounds WHERE kind = 'pitch' AND opened_by = ? AND status IN {ACTIVE}", (login,)).fetchone():
         out["reason"] = "Your new game is being built. You can propose the next one when it is done."
     else:
         last = conn.execute("SELECT created_at FROM rounds WHERE kind = 'pitch' AND opened_by = ? AND winner IS NOT NULL "
                             "ORDER BY id DESC LIMIT 1", (login,)).fetchone()
-        free = parse(last["created_at"]) + timedelta(days=NEW_GAME_DAYS) if last else None
+        free = parse(last["created_at"]) + timedelta(days=days) if last else None
         if not admin and free and free > datetime.now(UTC):
-            out["reason"] = f"One new game per week. You can propose the next one on {free:%d %b}."
+            out["reason"] = f"One new game every {days} days. You can propose the next one on {free:%d %b}."
         else:
             out["ok"] = True
     return out

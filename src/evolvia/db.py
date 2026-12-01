@@ -128,6 +128,21 @@ CREATE TABLE IF NOT EXISTS merges (       -- several versions combined into one 
     created_at TEXT NOT NULL,
     updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS settings (     -- guardrails changed on /admin (defaults in settings.py)
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS restrictions ( -- per player: muted (play only) or banned (no sign-in)
+    login TEXT PRIMARY KEY COLLATE NOCASE,
+    level TEXT NOT NULL,              -- muted | banned
+    reason TEXT NOT NULL DEFAULT '',
+    until TEXT,                       -- NULL = until lifted
+    by TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_login ON sessions (login, started_at);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -135,6 +150,7 @@ CREATE TABLE IF NOT EXISTS events (
     actor TEXT NOT NULL,
     data TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS events_actor ON events (actor, id);
 """
 
 

@@ -42,6 +42,22 @@ DATA_DIR=./data uv run uvicorn evolvia.server:app --port 8000
 # then open http://127.0.0.1:8000 (platform) — the play address defaults to http://localhost:8000
 ```
 
+## Admin dashboard (`/admin`)
+
+For logins in `ADMIN_LOGINS` (an **Admin** link appears in the header):
+
+- **Activity:** players, active players, play sessions and minutes, milestones, ideas, votes and AI builds, plus a 14-day chart.
+- **Builder:** when the worker was last active, what is waiting or building, and the last failed builds.
+- **Guardrails:** changed on the page, no deploy. Admins are never limited. Defaults live in `settings.py`.
+  - **Kill switches:** pause the AI builder, pause new ideas, turn off the "+" card.
+  - **Limits:** AI builds per day across all games, automatic builds per game, votes needed for an automatic build, ideas per player per day, open ideas per player, and XP and days for new games.
+  - **Content:** blocked words. Ideas containing them are refused before they reach the AI.
+  - **Sign-in:** open, or roster only (`roster.json`, plus an allowed list).
+- **Players:** last seen, sessions, play time, milestones (with a ⚠ when a milestone was rejected as too fast), ideas, votes and XP. `/admin/p/<login>` shows everything one player did. From there you can mute them (they can play but not post or vote) or ban them (no sign-in), for a day, a week, a month or until lifted, and award XP.
+- **Event feed:** filter by type or player.
+
+Admin actions are logged as `Admin…` events. They appear on the dashboard and are left out of the public `/api/events` feed.
+
 Admin (on the server: `docker exec <container> evolvia-admin ...`):
 
 ```bash
