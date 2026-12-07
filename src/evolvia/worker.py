@@ -3,7 +3,7 @@
 Runs on a machine with the `claude` CLI (Claude subscription), git, gh and Docker:
 
     evolvia-worker run [--once]          poll the platform for accepted ideas and build them
-    evolvia-worker try --repo pbrudny/evolvia-spark-run --title "..." [--author pbrudny] [--push]
+    evolvia-worker try --repo ATA-Warsaw/evolvia-spark-run --title "..." [--author pbrudny] [--push]
                                          build an idea locally without the platform (for testing)
 
 Jobs (field "kind"): "suggestion" (a "What if…?" idea for a game), "prototype" (a game idea from an idea round,

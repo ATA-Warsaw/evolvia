@@ -1,6 +1,6 @@
 """Admin commands (run on the server, e.g. `docker exec <container> evolvia-admin ...`).
 
-  evolvia-admin add-game --game spark-run --name "Spark Run" --repo pbrudny/evolvia-template [--ref main] [--description "..."]
+  evolvia-admin add-game --game spark-run --name "Spark Run" --repo ATA-Warsaw/evolvia-template [--ref main] [--description "..."]
   evolvia-admin set-description --game spark-run --description "Collect every spark, dodge the drifters."
   evolvia-admin add-version --game spark-run --ref <branch|sha> [--parent <version>] [--changelog "..."] [--credit <login>] [--main]
   evolvia-admin set-main --game spark-run --version spark-run-abc1234

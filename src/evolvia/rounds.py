@@ -22,8 +22,8 @@ from datetime import UTC, datetime, timedelta
 
 from . import db, settings, xp
 
-PROTOTYPES_REPO = os.environ.get("PROTOTYPES_REPO", "pbrudny/evolvia-prototypes")
-GAMES_OWNER = os.environ.get("GAMES_OWNER", "pbrudny")
+PROTOTYPES_REPO = os.environ.get("PROTOTYPES_REPO", "ATA-Warsaw/evolvia-prototypes")
+GAMES_OWNER = os.environ.get("GAMES_OWNER", "ATA-Warsaw")
 TOP = 3
 PROTOTYPE_WIN = 50
 ACTIVE = ("ideas", "prototyping", "voting", "creating", "publishing")

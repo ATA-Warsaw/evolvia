@@ -26,7 +26,7 @@ MILESTONES = [{"id": "level3", "name": "Reach level 3", "minSeconds": 6.0}]
 def seed_game():
     with db.connect() as conn:
         conn.execute("INSERT INTO games (slug, name, repo, main_version, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (GAME, "Spark Run", "pbrudny/evolvia-template", V0, db.now()))
+                     (GAME, "Spark Run", "ATA-Warsaw/evolvia-template", V0, db.now()))
         for vid, parent in ((V0, None), (V1, V0)):
             conn.execute("INSERT INTO versions (id, game, sha, parent, milestones, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                          (vid, GAME, vid[-7:] * 6, parent, json.dumps(MILESTONES), db.now()))
@@ -191,7 +191,7 @@ def test_build_flow(monkeypatch):
     assert boss.post(f"/suggestions/{sid}/accept", follow_redirects=False).status_code == 303   # second click: no error
 
     job = plain.post("/api/worker/next", headers=W).json()["job"]
-    assert job["suggestion"] == sid and job["repo"] == "pbrudny/evolvia-template" and job["author"] == "alice"
+    assert job["suggestion"] == sid and job["repo"] == "ATA-Warsaw/evolvia-template" and job["author"] == "alice"
     assert job["base_version"] == V0 and len(job["base_sha"]) == 42
     assert plain.post("/api/worker/next", headers=W).json() == {"job": None}       # handed out once
 
@@ -420,7 +420,7 @@ def test_idea_round_to_new_game(monkeypatch):
     assert queued == [ideas["ivy"], ideas["jack"], ideas["kim"]]   # top 3; leo's idea stays on the board
 
     jobs = [plain.post("/api/worker/next", headers=W).json()["job"] for _ in range(3)]
-    assert [j["kind"] for j in jobs] == ["prototype"] * 3 and jobs[0]["repo"] == "pbrudny/evolvia-prototypes"
+    assert [j["kind"] for j in jobs] == ["prototype"] * 3 and jobs[0]["repo"] == "ATA-Warsaw/evolvia-prototypes"
     assert plain.post(jobs[0]["progress"], headers=W, json={"message": "Writing the code…"}).json() == {"ok": True}
     plain.post(jobs[0]["result"], headers=W, json={"status": "done", "sha": "1" * 40, "changelog": "Steal time!", "name": "Time Thief"})
     plain.post(jobs[1]["result"], headers=W, json={"status": "done", "sha": "2" * 40, "changelog": "Backwards.", "name": "Snake Back"})
@@ -451,11 +451,11 @@ def test_idea_round_to_new_game(monkeypatch):
     job = plain.post("/api/worker/next", headers=W).json()["job"]
     assert job["kind"] == "create_game" and job["slug"] == "time-thief" and job["sha"] == "1" * 40
     assert plain.post("/api/worker/next", headers=W).json()["job"] is None   # handed out once
-    r = plain.post(job["result"], headers=W, json={"status": "done", "repo": "pbrudny/evolvia-time-thief", "sha": "1" * 40})
+    r = plain.post(job["result"], headers=W, json={"status": "done", "repo": "ATA-Warsaw/evolvia-time-thief", "sha": "1" * 40})
     assert r.json()["ok"]
     with db.connect() as conn:
         g = conn.execute("SELECT * FROM games WHERE slug = 'time-thief'").fetchone()
-        assert g["kind"] == "game" and g["repo"] == "pbrudny/evolvia-time-thief" and g["main_version"]
+        assert g["kind"] == "game" and g["repo"] == "ATA-Warsaw/evolvia-time-thief" and g["main_version"]
         assert server.round_row(conn, rid)["status"] == "closed"
     home = plain.get("/").text
     assert "Time Thief" in home and "proto-" not in home
@@ -491,7 +491,7 @@ def test_merge_versions(monkeypatch):
     assert boss.post(f"/g/{GAME}/merge", data={"versions": [V1, V0]}, follow_redirects=False).status_code == 303
 
     job = plain.post("/api/worker/next", headers=W).json()["job"]
-    assert job["kind"] == "merge" and [v["id"] for v in job["versions"]] == [V1, V0] and job["repo"] == "pbrudny/evolvia-template"
+    assert job["kind"] == "merge" and [v["id"] for v in job["versions"]] == [V1, V0] and job["repo"] == "ATA-Warsaw/evolvia-template"
     assert plain.post("/api/worker/next", headers=W).json()["job"] is None
     assert plain.post(job["progress"], headers=W, json={"message": "Merging…"}).json() == {"ok": True}
     monkeypatch.setattr(server, "install", fake_install_into_db)
@@ -628,7 +628,7 @@ def test_github_links(monkeypatch):
     assert first["branch"] is None and first["changes"].endswith(f"/commit/{'d' * 40}")
     boss = client_as("boss", monkeypatch)
     tree = boss.get(f"/g/{GAME}").text
-    assert "https://github.com/pbrudny/evolvia-template" in tree and "/compare/" in tree
+    assert "https://github.com/ATA-Warsaw/evolvia-template" in tree and "/compare/" in tree
     page = boss.get(f"/g/{GAME}/v/{V1}").text
     assert "what this version changed" in page and f"/compare/{V0[-7:] * 6}...{V1[-7:] * 6}" in page
 
@@ -676,7 +676,7 @@ def test_new_game_from_the_plus_card(monkeypatch):
         assert (r["status"], r["game"]) == ("creating", "storm-shepherd")   # no voting phase
     job = plain.post("/api/worker/next", headers=W).json()["job"]
     assert job["kind"] == "create_game" and job["slug"] == "storm-shepherd"
-    plain.post(job["result"], headers=W, json={"status": "done", "repo": "pbrudny/evolvia-storm-shepherd", "sha": "5" * 40})
+    plain.post(job["result"], headers=W, json={"status": "done", "repo": "ATA-Warsaw/evolvia-storm-shepherd", "sha": "5" * 40})
     home = plain.get("/").text
     assert "Storm Shepherd" in home and "proto-" not in home
     assert "A game where you herd sheep through a thunderstorm." in home   # the card's short description

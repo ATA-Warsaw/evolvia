@@ -25,7 +25,7 @@ A class project for Event Driven Programming at ATA. Every step is an event, so 
 | Repo | What |
 |------|------|
 | `evolvia` (this one) | The platform: login, games, milestones, ideas, votes, event feed (builds and XP next) |
-| [`evolvia-template`](https://github.com/pbrudny/evolvia-template) | Starting point for every game: rules contract, sample game, bot, gates, constitution |
+| [`evolvia-template`](https://github.com/ATA-Warsaw/evolvia-template) | Starting point for every game: rules contract, sample game, bot, gates, constitution |
 | `evolvia-<slug>` | One repo per game (none yet) |
 
 ## The platform
@@ -61,7 +61,7 @@ Admin actions are logged as `Admin…` events. They appear on the dashboard and 
 Admin (on the server: `docker exec <container> evolvia-admin ...`):
 
 ```bash
-evolvia-admin add-game --game spark-run --name "Spark Run" --repo pbrudny/evolvia-template [--description "..."]
+evolvia-admin add-game --game spark-run --name "Spark Run" --repo ATA-Warsaw/evolvia-template [--description "..."]
 evolvia-admin set-description --game spark-run --description "Grab every spark, dodge the drifters."   # home page card text
 evolvia-admin add-version --game spark-run --ref <branch|sha> --changelog "..." --credit <login> [--main]
 evolvia-admin set-main --game spark-run --version spark-run-abc1234
@@ -102,16 +102,16 @@ In the Multiverse (`/g/<slug>/tree`, also the **⑂ Merge versions** button on e
 
 ## New games from players (the "+" on the home page)
 
-Next to the game cards on the home page is a **+** card. A player with 100 lifetime XP (admins always) describes a new game in one line ("A game where…"). There is no vote: the idea goes straight to the build worker as a prototype (same pipeline as round prototypes), and if it builds it becomes a game with its own repo `pbrudny/evolvia-<slug>` and appears on the home page, with +50 XP for its author. One new game per player per week (failed attempts don't count), one at a time. In the database a pitch is a round with `kind = 'pitch'` that skips the idea and voting phases (`rounds.py`). Events: `GameProposed`, then the usual `PrototypeRequested`, `PrototypeBuilt`, `PrototypeVoted`, `GameCreated` (with `pitch: true`); Slack announces the proposal and the new game.
+Next to the game cards on the home page is a **+** card. A player with 100 lifetime XP (admins always) describes a new game in one line ("A game where…"). There is no vote: the idea goes straight to the build worker as a prototype (same pipeline as round prototypes), and if it builds it becomes a game with its own repo `ATA-Warsaw/evolvia-<slug>` and appears on the home page, with +50 XP for its author. One new game per player per week (failed attempts don't count), one at a time. In the database a pitch is a round with `kind = 'pitch'` that skips the idea and voting phases (`rounds.py`). Events: `GameProposed`, then the usual `PrototypeRequested`, `PrototypeBuilt`, `PrototypeVoted`, `GameCreated` (with `pitch: true`); Slack announces the proposal and the new game.
 
 ## Idea rounds and prototype rounds
 
 `/rounds` (DESIGN.md §4.1–4.2). An admin or an Architect opens a round with two lengths: hours for ideas, hours to play and vote.
 
 1. **Ideas.** Players post one game idea per round to the shared idea board and upvote others (+1 XP per vote to the author).
-2. **Prototypes.** When the idea phase ends, the top 3 ideas on the board are queued. The worker builds each from `evolvia-template` on a branch `prototype/<idea>-<login>` of [`pbrudny/evolvia-prototypes`](https://github.com/pbrudny/evolvia-prototypes) (same classifier → builder → gates → reviewer loop, with a prototype note). Each prototype is a hidden game `proto-<idea>`, playable at `/g/proto-<idea>`, without "What if…?".
+2. **Prototypes.** When the idea phase ends, the top 3 ideas on the board are queued. The worker builds each from `evolvia-template` on a branch `prototype/<idea>-<login>` of [`ATA-Warsaw/evolvia-prototypes`](https://github.com/ATA-Warsaw/evolvia-prototypes) (same classifier → builder → gates → reviewer loop, with a prototype note). Each prototype is a hidden game `proto-<idea>`, playable at `/g/proto-<idea>`, without "What if…?".
 3. **Play and vote.** One vote per player per round, only for a prototype in which the player reached a milestone.
-4. **The winner becomes a game.** The most-voted prototype wins (+50 XP to its author). The worker creates the public repo `pbrudny/evolvia-<slug>` with the prototype commit as `main`, and the platform installs it as version 0. Ideas that didn't win go back to the board.
+4. **The winner becomes a game.** The most-voted prototype wins (+50 XP to its author). The worker creates the public repo `ATA-Warsaw/evolvia-<slug>` with the prototype commit as `main`, and the platform installs it as version 0. Ideas that didn't win go back to the board.
 
 Phases move on by time (checked on every round page and worker poll). Admins can end a phase early ("End this phase now") and retry a failed prototype. Keep `evolvia-prototypes` `main` in sync with the template when the template changes.
 
@@ -121,7 +121,7 @@ An admin clicks **Build this** on an idea (or `evolvia-admin accept --suggestion
 
 ```bash
 EVOLVIA_WORKER_TOKEN=... uv run evolvia-worker run [--once]      # build accepted ideas from the platform
-uv run evolvia-worker try --repo pbrudny/evolvia-spark-run --title "..."  # build an idea locally, no platform, no push
+uv run evolvia-worker try --repo ATA-Warsaw/evolvia-spark-run --title "..."  # build an idea locally, no platform, no push
 ```
 
 1. **Classifier** (no tools): is the idea about this game, safe, and within the constitution? A rejection reason is shown to the player.
