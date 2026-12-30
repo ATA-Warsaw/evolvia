@@ -132,7 +132,7 @@ uv run evolvia-worker try --repo ATA-Warsaw/evolvia-spark-run --title "..."  # b
 
 Agents run as `claude -p` with `--setting-sources ""`, `--strict-mcp-config` and an explicit tool list, so no user settings, hooks, MCP servers or CLAUDE.md reach them. A typical build takes 2–3 minutes and about $0.50.
 
-Settings: `BASE_URL`, `PLAY_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_LOGINS`, `AUTO_BUILD_MIN_VOTES` (default 2), `AUTO_BUILDS_PER_DAY` (default 5), `WORKER_TOKEN`, `DATA_DIR` (default `/data`).
+Settings: `BASE_URL`, `PLAY_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_SECRET`, `ADMIN_LOGINS`, `AUTO_BUILD_MIN_VOTES` (default 2; the level bonus counts, but at least one vote must come from another player), `AUTO_BUILDS_PER_DAY` (default 5), `WORKER_TOKEN`, `DATA_DIR` (default `/data`).
 
 ## Credits
 

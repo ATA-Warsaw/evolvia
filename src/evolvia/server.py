@@ -973,7 +973,10 @@ def builder_held(conn) -> str | None:
 
 
 def auto_pick(conn):
-    """The top-voted open idea that has enough votes, in a game that has not used today's automatic builds."""
+    """The top-voted open idea that has enough votes, in a game that has not used today's automatic builds.
+
+    The author's level bonus helps an idea win, but never alone: at least one other player must have voted.
+    """
     min_votes, per_game = settings.get(conn, "auto_build_min_votes"), settings.get(conn, "auto_builds_per_day")
     if min_votes <= 0:
         return None
@@ -981,6 +984,7 @@ def auto_pick(conn):
     s = conn.execute(
         f"SELECT s.*, {VOTES} AS votes FROM suggestions s "
         f"WHERE s.status = 'open' AND {VOTES} >= ? "
+        "AND EXISTS (SELECT 1 FROM votes v WHERE v.suggestion = s.id AND v.login <> s.login) "
         "AND (SELECT COUNT(*) FROM events e WHERE e.type = 'SuggestionAccepted' AND e.actor = 'claude' AND e.at >= ? "
         "     AND json_extract(e.data, '$.game') = s.game) < ? "
         "ORDER BY votes DESC, s.id LIMIT 1",
@@ -988,7 +992,7 @@ def auto_pick(conn):
     ).fetchone()
     if s:
         db.emit(conn, "SuggestionAccepted", "claude", game=s["game"], suggestion=s["id"], title=s["title"], author=s["login"],
-                votes=s["votes"], rule=f"top-voted with at least {min_votes} votes")
+                votes=s["votes"], rule=f"top-voted with at least {min_votes} votes, one or more from another player")
     return s
 
 

@@ -251,6 +251,20 @@ def test_claude_picks_the_top_voted_idea(monkeypatch):
     assert plain.post("/api/worker/next", headers=W).json() == {"job": None}
 
 
+def test_level_bonus_alone_does_not_start_a_build():
+    setting("auto_build_min_votes", 2)
+    setting("auto_builds_per_day", 50)
+    with db.connect() as conn:
+        conn.execute("UPDATE suggestions SET status = 'live' WHERE status IN ('open', 'accepted', 'building')")
+        sid = conn.execute("INSERT INTO suggestions (game, base_version, login, title, bonus_votes, created_at) "
+                           "VALUES (?, ?, 'carol', 'bonus votes only', 3, ?)", (GAME, V0, db.now())).lastrowid
+    plain = TestClient(server.app, base_url="http://platform.test")
+    assert plain.post("/api/worker/next", headers=W).json() == {"job": None}   # 3 bonus votes, nobody voted
+    with db.connect() as conn:
+        conn.execute("INSERT INTO votes (suggestion, login, created_at) VALUES (?, 'x1', ?)", (sid, db.now()))
+    assert plain.post("/api/worker/next", headers=W).json()["job"]["suggestion"] == sid
+
+
 def test_build_progress_is_shown_live(monkeypatch):
     with db.connect() as conn:
         conn.execute("UPDATE suggestions SET status = 'live' WHERE status IN ('open', 'accepted', 'building')")

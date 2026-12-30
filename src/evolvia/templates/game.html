@@ -159,7 +159,7 @@
 
 <section id="suggestions">
   <h2>Ideas for this version</h2>
-  {% if auto_votes > 0 %}<p class="muted">The top idea with {{ auto_votes }} or more votes is built automatically by Claude.</p>{% endif %}
+  {% if auto_votes > 0 %}<p class="muted">The top idea with {{ auto_votes }} or more votes (at least one from another player) is built automatically by Claude.</p>{% endif %}
   {% if ideas_here %}
   <ul class="ideas">{% for s in ideas_here %}{{ idea_card(s) }}{% endfor %}</ul>
   {% else %}

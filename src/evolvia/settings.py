@@ -17,7 +17,7 @@ SPEC: dict[str, tuple[type, object, str, str]] = {
     "builds_per_day": (int, 30, "AI builds per day (all games)",
                        "Builds, prototypes and merges started in the last 24 hours. When reached, the queue waits. 0 = no limit."),
     "auto_build_min_votes": (int, int(os.environ.get("AUTO_BUILD_MIN_VOTES", "2")), "Votes for an automatic build",
-                             "Claude builds the top idea once it has this many votes. 0 = only you send ideas to the builder."),
+                             "Claude builds the top idea once it has this many votes, at least one of them from another player. 0 = only you send ideas to the builder."),
     "auto_builds_per_day": (int, int(os.environ.get("AUTO_BUILDS_PER_DAY", "5")), "Automatic builds per game per day",
                             "How many ideas Claude may pick by itself in one game in 24 hours."),
     "ideas_paused": (bool, False, "Pause new ideas",
